@@ -14,18 +14,24 @@
 	let expiresInDays: number | null = $state(90);
 	let created: CreatedKey | null = $state(null);
 	let copied = $state(false);
+	let busy = $state(false);
 
 	const input = 'rounded-md border-slate-300 text-sm dark:border-slate-700 dark:bg-slate-800';
 	const button = 'rounded-md px-3 py-1.5 text-sm font-medium disabled:opacity-50';
 	const card = 'mt-6 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900';
 
+	// One action at a time, so a double click can't mint a key whose secret is never shown.
 	async function run(f: () => Promise<unknown>) {
+		if (busy) return;
+		busy = true;
 		error = null;
 		try {
 			await f();
 			await invalidateAll();
 		} catch (e) {
 			error = (e as Error).message;
+		} finally {
+			busy = false;
 		}
 	}
 
@@ -155,7 +161,7 @@
 			Expires in days <span class="text-slate-500">(empty = never)</span>
 			<input type="number" bind:value={expiresInDays} min="1" max="3650" class="{input} mt-1 block w-32" />
 		</label>
-		<button class="{button} bg-teal-700 text-white hover:bg-teal-800">Create key</button>
+		<button disabled={busy} class="{button} bg-teal-700 text-white hover:bg-teal-800">Create key</button>
 	</form>
 </section>
 
