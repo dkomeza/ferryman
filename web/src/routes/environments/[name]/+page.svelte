@@ -86,6 +86,7 @@
 <a href="/environments" class="text-sm text-slate-500 hover:underline">← Environments</a>
 <div class="mt-2 flex items-center gap-3">
 	<h1 class="text-2xl font-semibold">{env.name}</h1>
+	<a href="/environments/{env.name}/setup" class="ml-auto text-sm font-medium text-teal-700 hover:underline dark:text-teal-400">Setup instructions →</a>
 	{#if env.frozen}
 		<span class="rounded bg-sky-100 px-2 py-0.5 text-sm text-sky-800 dark:bg-sky-900 dark:text-sky-200">frozen</span>
 	{/if}

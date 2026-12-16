@@ -90,6 +90,11 @@ export interface PolicyUpdate {
 	route_reads: boolean;
 }
 
+export interface Settings {
+	agent_host: string;
+	dashboard_host: string;
+}
+
 export interface Key {
 	id: number;
 	prefix: string;
@@ -186,6 +191,7 @@ export const api = {
 	createKey: (name: string, label: string, expires_in_days: number | null) =>
 		call<CreatedKey>('POST', `${env(name)}/keys`, { label, expires_in_days }),
 	revokeKey: (name: string, id: number) => call<void>('DELETE', `${env(name)}/keys/${id}`),
+	settings: (f?: typeof fetch) => call<Settings>('GET', '/settings', undefined, f),
 	stats: (days: number, environment: string, f?: typeof fetch) =>
 		call<Stats>(
 			'GET',

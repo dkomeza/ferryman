@@ -558,3 +558,14 @@ async fn overview_stats() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn settings_name_the_hosts() {
+    let (app, _) = setup().await;
+    let (s, b) = req(&app, Method::GET, "/settings", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        b,
+        json!({"agent_host": "gh.example.com", "dashboard_host": "ferryman.example.com"})
+    );
+}

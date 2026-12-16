@@ -26,6 +26,7 @@ pub const CSRF_HEADER: &str = "x-ferryman-csrf";
 pub fn router(state: AppState) -> Router<AppState> {
     let protected = Router::new()
         .route("/logout", post(logout))
+        .route("/settings", get(settings))
         .route("/environments", get(list_envs).post(create_env))
         .route(
             "/environments/{name}",
@@ -76,6 +77,14 @@ async fn current_session(
         .await?
         .map(Json)
         .ok_or(ApiError::Unauthorized)
+}
+
+/// Deployment facts the setup page needs to write snippets.
+async fn settings(State(st): State<AppState>) -> Json<serde_json::Value> {
+    Json(json!({
+        "agent_host": st.cfg.agent_host,
+        "dashboard_host": st.cfg.dashboard_host,
+    }))
 }
 
 async fn logout(State(st): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
