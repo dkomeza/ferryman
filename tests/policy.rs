@@ -375,6 +375,11 @@ fn extra_rules() {
         rule(&p, "POST", "/repos/dkomeza/ferryman/issues", None),
         Some("extra.deny")
     );
+    // Extra rules see the normalized path.
+    assert_eq!(
+        rule(&p, "POST", "/repos/dkomeza/ferryman/%69ssues", None),
+        Some("extra.deny")
+    );
     // GraphQL rules don't touch REST.
     allowed(&p, "GET", "/repos/dkomeza/ferryman", None);
 

@@ -289,19 +289,22 @@ pub fn check_rest(policy: &Policy, req: &RestRequest) -> Result<Allowed, Deny> {
     if let Err(Unclassified::InvalidPath) = endpoint {
         return Err(policy.deny("path.invalid", "the request path is malformed"));
     }
+    // Extra rules and the repo scope see the same normalized path as the endpoint table.
+    let path = endpoints::normalize(req.path).unwrap_or_default();
+    let path = path.as_str();
 
     let extra = |effect| {
         policy
             .extra_rules
             .iter()
-            .any(|r| r.effect == effect && r.matches_rest(req.method, req.path))
+            .any(|r| r.effect == effect && r.matches_rest(req.method, path))
     };
     if extra(Effect::Deny) {
         return Err(policy.deny(
             "extra.deny",
             format!(
                 "{} {} is denied by this environment's rules",
-                req.method, req.path
+                req.method, path
             ),
         ));
     }
@@ -309,7 +312,7 @@ pub fn check_rest(policy: &Policy, req: &RestRequest) -> Result<Allowed, Deny> {
 
     let Ok(endpoint) = endpoint else {
         // Unknown endpoint. An extra allow rule can open it, but only inside the repo scope.
-        let repo = repo_of(req.path);
+        let repo = repo_of(path);
         return match (&repo, extra_allow) {
             (Some(r), true) if !policy.repo_allowed(&r.owner, &r.repo) => {
                 Err(repo_denied(policy, r))
@@ -321,10 +324,7 @@ pub fn check_rest(policy: &Policy, req: &RestRequest) -> Result<Allowed, Deny> {
             }),
             (_, false) => Err(policy.deny(
                 "endpoint.unknown",
-                format!(
-                    "{} {} is not an endpoint Ferryman allows",
-                    req.method, req.path
-                ),
+                format!("{} {} is not an endpoint Ferryman allows", req.method, path),
             )),
         };
     };
