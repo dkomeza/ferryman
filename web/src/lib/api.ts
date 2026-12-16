@@ -13,6 +13,8 @@ export class ApiError extends Error {
 let csrfToken = '';
 
 async function call<T>(method: string, path: string, body?: unknown, f: typeof fetch = fetch): Promise<T> {
+	// Page loads run in parallel with the layout's session load, so fetch the token first.
+	if (!csrfToken && path !== '/session') await api.session(f);
 	const headers: Record<string, string> = { 'x-ferryman-csrf': csrfToken };
 	if (body !== undefined) headers['content-type'] = 'application/json';
 	const res = await f(`/ui-api${path}`, {
