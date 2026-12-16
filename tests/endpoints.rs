@@ -144,6 +144,42 @@ fn never_allowed() {
 }
 
 #[test]
+fn encoded_or_cased_names_dont_bypass_never_rules() {
+    let r = "/repos/o/r";
+    for (m, path, want) in [
+        ("GET", format!("{r}/actions/%76ariables"), "never.secrets"),
+        (
+            "GET",
+            format!("{r}/actions/%73%65%63%72%65%74%73"),
+            "never.secrets",
+        ),
+        ("GET", format!("{r}/%68ooks"), "never.hooks"),
+        ("GET", format!("{r}/%6beys"), "never.access"),
+        ("GET", format!("{r}/HOOKS"), "never.hooks"),
+        ("PUT", format!("{r}/pulls/1/MERGE"), "never.merge"),
+        ("PUT", format!("{r}/pulls/1/%6Derge"), "never.merge"),
+    ] {
+        assert_eq!(never(m, &path), Some(want), "{m} {path}");
+    }
+    for path in [
+        format!("{r}/%2E%2E/x"),
+        format!("{r}/pulls/%2e"),
+        format!("{r}/bad%zz"),
+        format!("{r}/trunc%4"),
+    ] {
+        assert_eq!(
+            classify("GET", &path),
+            Err(Unclassified::InvalidPath),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        ferryman::policy::endpoints::normalize("/a/%6b%2f%c3%a9").as_deref(),
+        Some("/a/k%2F%C3%A9")
+    );
+}
+
+#[test]
 fn unknown_endpoints() {
     for (m, path) in [
         ("POST", "/repos/dkomeza/ferryman/releases"),
@@ -165,7 +201,7 @@ fn malformed_paths() {
     for (m, path) in [
         ("PUT", "/repos/dkomeza/ferryman//pulls/1/merge"),
         ("PUT", "/repos/dkomeza/ferryman/pulls/1/../1/merge"),
-        ("PUT", "/repos/dkomeza/ferryman/pulls/1/%6Derge"),
+        ("PUT", "/repos/dkomeza/ferryman/pulls/1/x%2Fmerge"),
         ("GET", "/repos/dkomeza/./ferryman"),
         ("GET", "repos/dkomeza/ferryman"),
     ] {

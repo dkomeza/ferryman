@@ -247,8 +247,37 @@ pub enum Unclassified {
     Unknown,
 }
 
-/// Classify a request. `method` must be upper case.
+/// Decode percent-escapes of unreserved characters (`A-Z a-z 0-9 - . _ ~`), which name the
+/// same resource as their plain form, so `%68ooks` can't slip past `hooks`. Other escapes
+/// (such as `%2F` in a branch name) stay encoded. `None` for a malformed escape.
+pub fn normalize(path: &str) -> Option<String> {
+    let b = path.as_bytes();
+    let mut out = String::with_capacity(path.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = path.get(i + 1..i + 3)?;
+            let c = u8::from_str_radix(hex, 16).ok()?;
+            if c.is_ascii_alphanumeric() || b"-._~".contains(&c) {
+                out.push(c as char);
+            } else {
+                out.push('%');
+                out.push_str(&hex.to_ascii_uppercase());
+            }
+            i += 3;
+        } else {
+            let ch = path[i..].chars().next()?;
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    Some(out)
+}
+
+/// Classify a request. `method` must be upper case. The path is normalized first (see
+/// [`normalize`]); endpoint names are matched case-insensitively.
 pub fn classify(method: &str, path: &str) -> Result<Endpoint, Unclassified> {
+    let path = normalize(path).ok_or(Unclassified::InvalidPath)?;
     let rest = path.strip_prefix('/').ok_or(Unclassified::InvalidPath)?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
     let read = method == "GET" || method == "HEAD";
@@ -274,9 +303,10 @@ pub fn classify(method: &str, path: &str) -> Result<Endpoint, Unclassified> {
         }
         None => (GLOBAL_TABLE, None, rest),
     };
+    let sub = sub.to_ascii_lowercase();
     table
         .iter()
-        .find(|(m, pattern, _, _)| m.matches(method) && glob::matches(pattern, sub))
+        .find(|(m, pattern, _, _)| m.matches(method) && glob::matches(pattern, &sub))
         .map(|&(_, _, class, body)| Endpoint { repo, class, body })
         .ok_or(Unclassified::Unknown)
 }
