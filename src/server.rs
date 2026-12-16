@@ -100,7 +100,11 @@ fn agent_router(state: AppState) -> Router {
         .route("/api/v3/{*path}", any(rest::handle))
         .route("/api/graphql", any(not_yet))
         .route("/{owner}/{repo}/{*rest}", any(git_entry))
-        .route_layer(middleware::from_fn_with_state(state.clone(), require_key));
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_key))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::audit::log_requests,
+        ));
 
     Router::new()
         .route("/healthz", get(healthz))
@@ -126,13 +130,18 @@ async fn require_key(State(st): State<AppState>, mut req: Request, next: Next) -
         Err(AuthError::Invalid) => return unauthorized("Bad credentials"),
     };
     if caller.frozen {
-        return Deny::new("environment_frozen", "this environment is frozen")
+        let mut res = Deny::new("environment_frozen", "this environment is frozen")
             .env(&caller.environment)
             .docs(&st.cfg.dashboard_host)
             .into_response();
+        res.extensions_mut().insert(caller);
+        return res;
     }
-    req.extensions_mut().insert(caller);
-    next.run(req).await
+    req.extensions_mut().insert(caller.clone());
+    let mut res = next.run(req).await;
+    // For the request log, which runs outside this middleware.
+    res.extensions_mut().insert(caller);
+    res
 }
 
 async fn git_entry(
@@ -211,6 +220,10 @@ fn spawn_retention(db: SqlitePool, days: u32) {
         let mut tick = tokio::time::interval(Duration::from_secs(3600));
         loop {
             tick.tick().await;
+            // Roll up before pruning so no raw row is dropped un-counted.
+            if let Err(e) = crate::audit::rollup(&db).await {
+                tracing::warn!(error = %e, "daily stats rollup failed");
+            }
             match db::prune_request_log(&db, days).await {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(rows = n, "pruned request log"),
