@@ -53,7 +53,7 @@ pub struct Upstream<'a> {
 pub async fn read_body(body: Body, max: usize, environment: &str) -> Result<Bytes, Deny> {
     axum::body::to_bytes(body, max).await.map_err(|_| {
         Deny::new(
-            "limits.max_body",
+            "size.body",
             format!("request body is larger than this environment's limit of {max} bytes"),
         )
         .status(StatusCode::PAYLOAD_TOO_LARGE)

@@ -122,7 +122,7 @@ async fn oversized_bodies_are_refused() {
     let big = Body::from(vec![b'x'; 2048]);
     let deny = read_body(big, 1024, "bldc-dev").await.unwrap_err();
     assert_eq!(deny.status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(deny.body()["ferryman"]["rule"], "limits.max_body");
+    assert_eq!(deny.body()["ferryman"]["rule"], "size.body");
     assert_eq!(
         read_body(Body::from("ok"), 1024, "e").await.unwrap(),
         Bytes::from("ok")
