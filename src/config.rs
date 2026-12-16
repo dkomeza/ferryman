@@ -147,6 +147,11 @@ impl FileConfig {
         if dashboard_host.is_empty() {
             bail!("dashboard_host is required (FERRYMAN_DASHBOARD_HOST)");
         }
+        if self.log_retention_days < 2 {
+            bail!(
+                "log_retention_days must be at least 2 so daily stats are complete before pruning"
+            );
+        }
         if agent_host == dashboard_host {
             bail!("agent_host and dashboard_host must differ");
         }

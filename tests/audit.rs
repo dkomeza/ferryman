@@ -99,8 +99,8 @@ async fn every_agent_request_is_logged_and_rolled_up() {
     assert_eq!(got[2].kind, "git");
     assert_eq!(got[2].repo.as_deref(), Some("o/r"));
 
-    audit::rollup(&st.db).await.unwrap();
-    audit::rollup(&st.db).await.unwrap(); // idempotent
+    audit::rollup(&st.db, 90).await.unwrap();
+    audit::rollup(&st.db, 90).await.unwrap(); // idempotent
     let stats: Vec<(String, i64, i64)> = sqlx::query_as(
         "SELECT kind, requests, denied FROM daily_stats WHERE environment_id = ? ORDER BY kind",
     )
@@ -110,4 +110,56 @@ async fn every_agent_request_is_logged_and_rolled_up() {
     .unwrap();
     // The unauthenticated request has no environment, so it isn't in the per-env rollup.
     assert_eq!(stats, vec![("git".into(), 1, 0), ("rest".into(), 1, 1)]);
+}
+
+async fn insert_row(pool: &sqlx::SqlitePool, env: i64, ts: i64) {
+    sqlx::query(
+        "INSERT INTO request_log (ts, environment_id, kind, method, path, status, decision, latency_ms)
+         VALUES (?, ?, 'rest', 'GET', '/api/v3/x', 200, 'allow', 1)",
+    )
+    .bind(ts)
+    .bind(env)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn requests_on(pool: &sqlx::SqlitePool, day_ms: i64) -> Option<i64> {
+    sqlx::query_scalar("SELECT requests FROM daily_stats WHERE day = date(? / 1000, 'unixepoch')")
+        .bind(day_ms)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn rollup_backfills_after_downtime_and_never_shrinks_pruned_days() {
+    const DAY: i64 = 86_400_000;
+    let pool = db::connect_memory().await.unwrap();
+    let env = environments::create(&pool, "dev").await.unwrap();
+    let today = db::now_ms().div_euclid(DAY) * DAY;
+
+    // Five days ago: never rolled up (Ferryman was down). Still within 90-day retention.
+    for _ in 0..3 {
+        insert_row(&pool, env, today - 5 * DAY + 1000).await;
+    }
+    audit::rollup(&pool, 90).await.unwrap();
+    assert_eq!(
+        requests_on(&pool, today - 5 * DAY).await,
+        Some(3),
+        "backfilled"
+    );
+
+    // With 5-day retention, that day is now the partly pruned one: prune some of its rows
+    // and check the earlier total survives.
+    sqlx::query("DELETE FROM request_log WHERE rowid = (SELECT MIN(rowid) FROM request_log)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    audit::rollup(&pool, 5).await.unwrap();
+    assert_eq!(
+        requests_on(&pool, today - 5 * DAY).await,
+        Some(3),
+        "not shrunk"
+    );
 }

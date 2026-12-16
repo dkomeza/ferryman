@@ -221,7 +221,7 @@ fn spawn_retention(db: SqlitePool, days: u32) {
         loop {
             tick.tick().await;
             // Roll up before pruning so no raw row is dropped un-counted.
-            if let Err(e) = crate::audit::rollup(&db).await {
+            if let Err(e) = crate::audit::rollup(&db, days).await {
                 tracing::warn!(error = %e, "daily stats rollup failed");
             }
             match db::prune_request_log(&db, days).await {

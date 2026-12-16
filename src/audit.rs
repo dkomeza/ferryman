@@ -183,10 +183,15 @@ fn repo_of(path: &str) -> Option<String> {
     (!owner.is_empty() && !repo.is_empty()).then(|| format!("{owner}/{repo}"))
 }
 
-/// Recompute `daily_stats` for yesterday and today (UTC) from the raw log. Idempotent, so it can
-/// run every hour; earlier days are final once raw rows are pruned.
-pub async fn rollup(pool: &SqlitePool) -> sqlx::Result<u64> {
-    let since = (db::now_ms() / 86_400_000 - 1) * 86_400_000;
+/// Recompute `daily_stats` for every UTC day whose raw rows are all still retained, i.e. each
+/// day after the one the retention cutoff falls in. Idempotent, so it runs every hour. Covering
+/// the whole retained window (not just yesterday) backfills days missed while Ferryman was down;
+/// skipping the partly pruned day keeps its totals from shrinking. Config requires at least two
+/// days of retention, so every day gets at least one complete recompute before pruning starts.
+pub async fn rollup(pool: &SqlitePool, retention_days: u32) -> sqlx::Result<u64> {
+    const DAY_MS: i64 = 86_400_000;
+    let cutoff = db::now_ms() - i64::from(retention_days) * DAY_MS;
+    let since = (cutoff.div_euclid(DAY_MS) + 1) * DAY_MS;
     let r = sqlx::query(
         "INSERT INTO daily_stats (day, environment_id, kind, requests, denied, errors, pushes, latency_ms_sum)
          SELECT date(ts / 1000, 'unixepoch') AS d, environment_id, kind, COUNT(*),
