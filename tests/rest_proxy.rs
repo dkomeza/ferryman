@@ -64,6 +64,7 @@ async fn fake_github() -> (String, Seen, Arc<Mutex<Vec<Value>>>) {
 
 struct Env {
     app: Router,
+    db: sqlx::SqlitePool,
     auth: String,
     seen: Seen,
     token_reqs: Arc<Mutex<Vec<Value>>>,
@@ -111,6 +112,7 @@ async fn setup() -> Env {
         .unwrap();
     let k = keys::create(&st.db, env, "", None).await.unwrap();
     Env {
+        db: st.db.clone(),
         app: app(st),
         auth: format!("Bearer {}", k.plaintext),
         seen,
@@ -214,4 +216,33 @@ async fn bad_json_is_rejected() {
         .unwrap();
     let res = e.app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn extra_allow_rule_widens_the_token_for_that_capability() {
+    let e = setup().await;
+    // Make the env read-only, then open issue comments with an extra allow rule.
+    sqlx::query(
+        r#"UPDATE environments SET preset = 'custom', capabilities = '{"read":true}' WHERE name = 'dev'"#,
+    )
+    .execute(&e.db)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO env_rules (environment_id, position, effect, kind, method, pattern)
+         SELECT id, 0, 'allow', 'rest', 'POST', '/repos/*/*/issues/*/comments' FROM environments WHERE name = 'dev'",
+    )
+    .execute(&e.db)
+    .await
+    .unwrap();
+    let (s, body) = send(
+        &e,
+        "POST",
+        "/api/v3/repos/dkomeza/ferryman/issues/1/comments",
+        Some(json!({"body": "hi"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{body}");
+    let tr = e.token_reqs.lock().unwrap();
+    assert_eq!(tr.last().unwrap()["permissions"]["issues"], "write");
 }

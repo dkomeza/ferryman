@@ -110,7 +110,13 @@ async fn run(
         })?;
     let token_req = TokenRequest {
         repositories: repositories_for(&policy, &owner),
-        permissions: policy.capabilities.token_permissions(),
+        // An extra allow rule can open a known endpoint whose capability toggle is off; the
+        // token then needs that capability's permissions too. (Unknown endpoints opened by an
+        // extra rule only get the environment's own permissions.)
+        permissions: match allowed.capability {
+            Some(cap) => policy.capabilities.with(&[cap]).token_permissions(),
+            None => policy.capabilities.token_permissions(),
+        },
     };
     let token = st
         .tokens
