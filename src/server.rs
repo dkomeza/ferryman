@@ -99,7 +99,7 @@ fn agent_router(state: AppState) -> Router {
         .route("/api/v3", any(rest::handle))
         .route("/api/v3/{*path}", any(rest::handle))
         .route("/api/graphql", any(not_yet))
-        .route("/{owner}/{repo}/{*rest}", any(git_entry))
+        .route("/{owner}/{repo}/{*rest}", any(crate::git::http::handle))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_key));
 
     Router::new()
@@ -133,17 +133,6 @@ async fn require_key(State(st): State<AppState>, mut req: Request, next: Next) -
     }
     req.extensions_mut().insert(caller);
     next.run(req).await
-}
-
-async fn git_entry(
-    State(st): State<AppState>,
-    axum::extract::Path((_owner, repo, _rest)): axum::extract::Path<(String, String, String)>,
-    axum::Extension(caller): axum::Extension<Caller>,
-) -> Response {
-    if !repo.ends_with(".git") {
-        return not_found().await.into_response();
-    }
-    not_implemented(&st, &caller)
 }
 
 async fn not_yet(
