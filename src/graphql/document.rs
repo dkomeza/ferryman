@@ -22,6 +22,10 @@ pub const MAX_DEPTH: usize = 64;
 /// Most fields visited while expanding fragments, so nested spreads can't blow up.
 pub const MAX_FIELDS: usize = 20_000;
 
+/// Most bytes of resolved argument values materialized across all fields, so a large
+/// argument repeated through fragment spreads can't exhaust memory.
+pub const MAX_ARGUMENT_BYTES: usize = 4 * 1024 * 1024;
+
 /// The JSON body of `POST /graphql`. Unknown fields are refused so nothing we don't check
 /// can reach GitHub.
 #[derive(Debug, Clone, Deserialize)]
@@ -64,7 +68,8 @@ pub struct Parsed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {
     TooDeep,
-    /// Fragment expansion visits more than [`MAX_FIELDS`] fields.
+    /// Fragment expansion visits more than [`MAX_FIELDS`] fields or materializes more than
+    /// [`MAX_ARGUMENT_BYTES`] of arguments.
     TooComplex,
     Syntax(String),
     Subscription,
@@ -82,7 +87,10 @@ impl std::fmt::Display for ParseError {
         match self {
             ParseError::TooDeep => write!(f, "the document is nested deeper than {MAX_DEPTH}"),
             ParseError::TooComplex => {
-                write!(f, "the document expands to more than {MAX_FIELDS} fields")
+                write!(
+                    f,
+                    "the document expands to more than {MAX_FIELDS} fields or {MAX_ARGUMENT_BYTES} bytes of arguments"
+                )
             }
             ParseError::Syntax(e) => write!(f, "the document can't be parsed: {e}"),
             ParseError::Subscription => write!(f, "subscriptions are not allowed"),
@@ -139,6 +147,7 @@ pub fn parse(req: &Request) -> Result<Parsed, ParseError> {
         normalized: doc.to_string(),
     };
     let mut budget = MAX_FIELDS;
+    let mut bytes = MAX_ARGUMENT_BYTES;
     for op in ops {
         let OpParts {
             kind, vars, set, ..
@@ -152,6 +161,7 @@ pub fn parse(req: &Request) -> Result<Parsed, ParseError> {
             out: &mut out,
             stack: Vec::new(),
             budget: &mut budget,
+            bytes: &mut bytes,
         };
         walk.selection_set(set, kind == OpKind::Mutation)?;
     }
@@ -221,6 +231,7 @@ struct Walk<'w, 'a> {
     /// Fragments being expanded, to catch cycles.
     stack: Vec<&'a str>,
     budget: &'w mut usize,
+    bytes: &'w mut usize,
 }
 
 impl<'a> Walk<'_, 'a> {
@@ -234,6 +245,14 @@ impl<'a> Walk<'_, 'a> {
             match item {
                 Selection::Field(f) => {
                     *self.budget = self.budget.checked_sub(1).ok_or(ParseError::TooComplex)?;
+                    // Measured before anything is allocated; root fields are stored twice.
+                    let size: usize = f
+                        .arguments
+                        .iter()
+                        .map(|(n, v)| n.len() + gql_size(v, self.vars))
+                        .sum();
+                    let size = if root { size * 2 } else { size };
+                    *self.bytes = self.bytes.checked_sub(size).ok_or(ParseError::TooComplex)?;
                     let mut args = Map::new();
                     for (name, v) in &f.arguments {
                         if args
@@ -294,6 +313,32 @@ fn object<'a>(
     o.iter()
         .map(|(k, v)| (k.to_string(), to_json(v, vars)))
         .collect()
+}
+
+/// Rough size in bytes of a value once variables are substituted, without building it.
+fn gql_size<'a>(v: &GqlValue<'a, &'a str>, vars: &Map<String, Value>) -> usize {
+    match v {
+        GqlValue::Variable(n) => vars.get(*n).map_or(8, json_size),
+        GqlValue::String(s) => 8 + s.len(),
+        GqlValue::Enum(e) => 8 + e.len(),
+        GqlValue::List(l) => 8 + l.iter().map(|x| gql_size(x, vars)).sum::<usize>(),
+        GqlValue::Object(o) => {
+            8 + o
+                .iter()
+                .map(|(k, x)| k.len() + gql_size(x, vars))
+                .sum::<usize>()
+        }
+        _ => 8,
+    }
+}
+
+fn json_size(v: &Value) -> usize {
+    match v {
+        Value::String(s) => 8 + s.len(),
+        Value::Array(a) => 8 + a.iter().map(json_size).sum::<usize>(),
+        Value::Object(o) => 8 + o.iter().map(|(k, x)| k.len() + json_size(x)).sum::<usize>(),
+        _ => 8,
+    }
 }
 
 /// Maximum nesting of `{`, `[` and `(` outside strings and comments.
@@ -467,6 +512,25 @@ mod tests {
         }
         doc += " fragment F12 on Query { a }";
         assert_eq!(parse(&req(&doc)).unwrap_err(), ParseError::TooComplex);
+
+        // A big argument repeated through spreads: few fields, many bytes.
+        let big = "x".repeat(200 * 1024);
+        let mut doc = format!(
+            "mutation {{ ...F0 }} fragment F7 on Mutation {{ addComment(input: {{body: \"{big}\"}}) {{ x }} }}"
+        );
+        for i in 0..7 {
+            doc += &format!(
+                " fragment F{i} on Mutation {{ ...F{n} ...F{n} ...F{n} ...F{n} }}",
+                n = i + 1
+            );
+        }
+        assert_eq!(parse(&req(&doc)).unwrap_err(), ParseError::TooComplex);
+        // The same through a variable.
+        let mut r = req(
+            "mutation($b: String) { ...F0 } fragment F0 on Mutation { ...F1 ...F1 ...F1 ...F1 } fragment F1 on Mutation { ...F2 ...F2 ...F2 ...F2 } fragment F2 on Mutation { ...F3 ...F3 ...F3 ...F3 } fragment F3 on Mutation { a(body: $b) { x } }",
+        );
+        r.variables = json!({"b": big}).as_object().cloned();
+        assert_eq!(parse(&r).unwrap_err(), ParseError::TooComplex);
 
         let deep = format!("query {}{}", "{ a ".repeat(100_000), "}".repeat(100_000));
         assert_eq!(parse(&req(&deep)).unwrap_err(), ParseError::TooDeep);

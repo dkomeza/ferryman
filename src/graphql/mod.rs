@@ -26,7 +26,14 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Deferred {
     /// Deny if `head` is the default branch of the repository with node ID `repository_id`.
-    HeadNotDefaultBranch { repository_id: String, head: String },
+    /// `head_owner` is set when `headRefName` was `owner:branch` without a
+    /// `headRepositoryId`: the handler must then confirm `owner` owns `repository_id`
+    /// (the base repo), because a fork's default branch can't be checked from here.
+    HeadNotDefaultBranch {
+        repository_id: String,
+        head: String,
+        head_owner: Option<String>,
+    },
 }
 
 /// An allowed GraphQL request.
@@ -152,9 +159,8 @@ fn check_mutation(policy: &Policy, field: &RootField) -> Result<Option<Deferred>
         )),
         ArgRule::PrCreate => {
             let head = input("headRefName").and_then(Value::as_str);
-            let repo = input("headRepositoryId")
-                .or_else(|| input("repositoryId"))
-                .and_then(Value::as_str);
+            let head_repo = input("headRepositoryId").and_then(Value::as_str);
+            let repo = head_repo.or_else(|| input("repositoryId").and_then(Value::as_str));
             let (Some(head), Some(repo)) = (head, repo) else {
                 return Err(policy.deny(
                     "pull_request.head",
@@ -162,10 +168,14 @@ fn check_mutation(policy: &Policy, field: &RootField) -> Result<Option<Deferred>
                 ));
             };
             // `headRefName` may be `owner:branch` for cross-repo PRs.
-            let branch = head.rsplit_once(':').map_or(head, |(_, b)| b);
+            let (owner, branch) = match head.split_once(':') {
+                Some((o, b)) => (Some(o), b),
+                None => (None, head),
+            };
             Ok(Some(Deferred::HeadNotDefaultBranch {
                 repository_id: repo.to_string(),
                 head: branch.to_string(),
+                head_owner: owner.filter(|_| head_repo.is_none()).map(str::to_string),
             }))
         }
         _ => Ok(None),
