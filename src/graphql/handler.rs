@@ -119,18 +119,24 @@ async fn run(
                 let repo = repo_info(st, &token, repository_id)
                     .await
                     .map_err(|e| internal("reading default branch", e))?;
-                if let Some((owner, default)) = repo {
-                    if head_owner
-                        .as_deref()
-                        .is_some_and(|o| !o.eq_ignore_ascii_case(&owner))
-                    {
-                        return Err(policy.deny(
-                            "pull_request.head",
-                            "a pull request from another owner's branch needs `headRepositoryId`",
-                        ));
-                    }
-                    crate::policy::check_head(&policy, head, &default)?;
+                // Fail closed: GitHub doesn't enforce this rule, so an unreadable
+                // repository means the PR isn't opened.
+                let Some((owner, default)) = repo else {
+                    return Err(policy.deny(
+                        "pull_request.head",
+                        format!("couldn't read the default branch of repository {repository_id}"),
+                    ));
+                };
+                if head_owner
+                    .as_deref()
+                    .is_some_and(|o| !o.eq_ignore_ascii_case(&owner))
+                {
+                    return Err(policy.deny(
+                        "pull_request.head",
+                        "a pull request from another owner's branch needs `headRepositoryId`",
+                    ));
                 }
+                crate::policy::check_head(&policy, head, &default)?;
             }
         }
     }
@@ -221,7 +227,7 @@ impl Lookup for Live<'_> {
 }
 
 /// Owner login and default branch of the repository with node ID `id`, or `None` if the
-/// token can't see it (GitHub will then refuse the mutation itself).
+/// token can't see it or GitHub answered with errors.
 async fn repo_info(
     st: &AppState,
     token: &str,

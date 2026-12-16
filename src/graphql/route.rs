@@ -218,7 +218,8 @@ fn agree(
 }
 
 fn is_id_key(k: &str) -> bool {
-    k == "id" || k == "ids" || k.ends_with("Id") || k.ends_with("Ids")
+    // `clientMutationId` is the caller's own correlation string, not a node ID.
+    k != "clientMutationId" && (k == "id" || k == "ids" || k.ends_with("Id") || k.ends_with("Ids"))
 }
 
 /// Node IDs under ID-like keys, at any depth of input objects.
@@ -338,7 +339,7 @@ mod tests {
     async fn node_ids_are_resolved_and_cached() {
         let f = Fake::default();
         let p = policy(MULTI);
-        let a = json!([{"input": {"subjectId": "C_1", "body": "D_not_an_id"}}]);
+        let a = json!([{"input": {"subjectId": "C_1", "body": "D_not_an_id", "clientMutationId": "req-1"}}]);
         assert_eq!(go(&p, a.clone(), &f).await.unwrap(), (2, "cycleiq".into()));
         assert_eq!(f.cache.borrow().get("C_1"), Some(&2));
         let n = f.asked.borrow().len();
