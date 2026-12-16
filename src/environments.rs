@@ -108,6 +108,71 @@ fn from_str<T: serde::de::DeserializeOwned>(s: &str) -> Result<T> {
         .with_context(|| format!("unexpected value `{s}` in the database"))
 }
 
+/// Everything the dashboard shows about one environment.
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct Detail {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    pub identity_id: Option<i64>,
+    pub preset: String,
+    #[sqlx(json)]
+    pub capabilities: serde_json::Value,
+    #[sqlx(json)]
+    pub git_rules: serde_json::Value,
+    pub max_body: i64,
+    pub max_push: i64,
+    pub route_reads: bool,
+    pub frozen: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+    #[sqlx(skip)]
+    pub repos: Vec<String>,
+}
+
+pub async fn get(pool: &SqlitePool, name: &str) -> Result<Option<Detail>> {
+    let Some(mut d): Option<Detail> = sqlx::query_as(
+        "SELECT id, name, description, identity_id, preset, capabilities, git_rules,
+                max_body, max_push, route_reads, frozen, created_at, updated_at
+         FROM environments WHERE name = ?",
+    )
+    .bind(name)
+    .fetch_optional(pool)
+    .await?
+    else {
+        return Ok(None);
+    };
+    d.repos = sqlx::query_scalar(
+        "SELECT pattern FROM env_repos WHERE environment_id = ? ORDER BY pattern",
+    )
+    .bind(d.id)
+    .fetch_all(pool)
+    .await?;
+    Ok(Some(d))
+}
+
+pub async fn set_description(pool: &SqlitePool, id: i64, description: &str) -> Result<()> {
+    anyhow::ensure!(
+        description.len() <= 500,
+        "description is limited to 500 bytes"
+    );
+    sqlx::query("UPDATE environments SET description = ?, updated_at = unixepoch() WHERE id = ?")
+        .bind(description)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Delete an environment with its keys, repos and rules. Its request log rows stay.
+pub async fn delete(pool: &SqlitePool, id: i64) -> Result<bool> {
+    let r = sqlx::query("DELETE FROM environments WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(r.rows_affected() == 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +212,20 @@ mod tests {
         assert_eq!(p.extra_rules[0].effect, Effect::Deny);
         assert_eq!(p.extra_rules[0].method.as_deref(), Some("POST"));
         assert_eq!(p.max_body, 262144);
+    }
+
+    #[tokio::test]
+    async fn detail_description_and_delete() {
+        let pool = crate::db::connect_memory().await.unwrap();
+        let id = create(&pool, "env").await.unwrap();
+        set_description(&pool, id, "bldc agents").await.unwrap();
+        assert!(set_description(&pool, id, &"x".repeat(501)).await.is_err());
+        let d = get(&pool, "env").await.unwrap().unwrap();
+        assert_eq!(d.description, "bldc agents");
+        assert_eq!(d.capabilities["read"], true);
+        assert_eq!(d.git_rules["branches"][0], "claude/*");
+        crate::keys::create(&pool, id, "", None).await.unwrap();
+        assert!(delete(&pool, id).await.unwrap());
+        assert!(get(&pool, "env").await.unwrap().is_none());
     }
 }

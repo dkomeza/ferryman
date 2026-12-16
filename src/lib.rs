@@ -16,3 +16,4 @@ pub mod policy;
 pub mod proxy;
 pub mod server;
 pub mod tokens;
+pub mod ui_api;
