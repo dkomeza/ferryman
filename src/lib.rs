@@ -10,3 +10,4 @@ pub mod error;
 pub mod keys;
 pub mod net;
 pub mod server;
+pub mod ui_api;
