@@ -1,7 +1,9 @@
 //! `GET /ui-api/stats`: numbers for the overview page (DESIGN.md §9 "Overview").
 //!
-//! Ranges up to the raw-log retention are computed from `request_log` (exact, includes
-//! today); longer ranges read the `daily_stats` rollups, which are kept forever.
+//! Ranges are whole UTC days ending today, matching the chart's bars. Days whose raw rows
+//! are all still retained come from `request_log` (exact, includes today); older days of a
+//! longer range come from the `daily_stats` rollups, which are kept forever. The split does
+//! not depend on when the rollup job last ran.
 
 use axum::{
     Json, Router,
@@ -12,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 use crate::{db::now_ms, server::AppState, ui_api::ApiError};
+
+const DAY_MS: i64 = 86_400_000;
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/stats", get(stats))
@@ -79,18 +83,29 @@ async fn stats(
         ),
         None => None,
     };
-    let raw_days = days.min(st.cfg.log_retention_days);
-    let since_ms = now_ms() - i64::from(raw_days) * 86_400_000;
-    let from_rollups = days > st.cfg.log_retention_days;
+    let now = now_ms();
+    let range_start = (now.div_euclid(DAY_MS) - i64::from(days) + 1) * DAY_MS;
+    // First UTC day with none of its rows pruned (same boundary as the rollup job).
+    let retention_cutoff = now - i64::from(st.cfg.log_retention_days) * DAY_MS;
+    let first_full_day = (retention_cutoff.div_euclid(DAY_MS) + 1) * DAY_MS;
+    let since_ms = range_start.max(first_full_day);
+    let from_rollups = range_start < since_ms;
+    let mut daily = if from_rollups {
+        daily_from_rollups(&st.db, range_start, since_ms, env_id)
+            .await
+            .map_err(anyhow::Error::from)?
+    } else {
+        Vec::new()
+    };
+    daily.extend(
+        daily_from_log(&st.db, since_ms, env_id)
+            .await
+            .map_err(anyhow::Error::from)?,
+    );
     Ok(Json(Stats {
         days,
         from_rollups,
-        daily: if from_rollups {
-            daily_from_rollups(&st.db, days, env_id).await
-        } else {
-            daily_from_log(&st.db, since_ms, env_id).await
-        }
-        .map_err(anyhow::Error::from)?,
+        daily,
         by_environment: by_environment(&st.db, since_ms, env_id)
             .await
             .map_err(anyhow::Error::from)?,
@@ -118,7 +133,7 @@ async fn daily_from_log(
                 COUNT(*) AS requests,
                 SUM(decision = 'deny') AS denied,
                 SUM(decision = 'error') AS errors,
-                SUM(kind = 'git' AND pushed_refs IS NOT NULL) AS pushes
+                SUM(pushed_refs IS NOT NULL AND decision = 'allow') AS pushes
          FROM request_log WHERE ts >= ?1 AND (?2 IS NULL OR environment_id = ?2)
          GROUP BY day ORDER BY day",
     )
@@ -130,18 +145,21 @@ async fn daily_from_log(
 
 async fn daily_from_rollups(
     db: &SqlitePool,
-    days: u32,
+    from_ms: i64,
+    until_ms: i64,
     env: Option<i64>,
 ) -> sqlx::Result<Vec<Day>> {
     sqlx::query_as(
         "SELECT day, SUM(requests) AS requests, SUM(denied) AS denied, SUM(errors) AS errors,
                 SUM(pushes) AS pushes
          FROM daily_stats
-         WHERE day >= strftime('%Y-%m-%d', 'now', ?1) AND (?2 IS NULL OR environment_id = ?2)
+         WHERE day >= date(?1 / 1000, 'unixepoch') AND day < date(?3 / 1000, 'unixepoch')
+           AND (?2 IS NULL OR environment_id = ?2)
          GROUP BY day ORDER BY day",
     )
-    .bind(format!("-{days} days"))
+    .bind(from_ms)
     .bind(env)
+    .bind(until_ms)
     .fetch_all(db)
     .await
 }
