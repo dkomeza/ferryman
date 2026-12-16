@@ -114,11 +114,21 @@ async fn run(
             Deferred::HeadNotDefaultBranch {
                 repository_id,
                 head,
+                head_owner,
             } => {
-                let default = default_branch(st, &token, repository_id)
+                let repo = repo_info(st, &token, repository_id)
                     .await
                     .map_err(|e| internal("reading default branch", e))?;
-                if let Some(default) = default {
+                if let Some((owner, default)) = repo {
+                    if head_owner
+                        .as_deref()
+                        .is_some_and(|o| !o.eq_ignore_ascii_case(&owner))
+                    {
+                        return Err(policy.deny(
+                            "pull_request.head",
+                            "a pull request from another owner's branch needs `headRepositoryId`",
+                        ));
+                    }
                     crate::policy::check_head(&policy, head, &default)?;
                 }
             }
@@ -210,19 +220,25 @@ impl Lookup for Live<'_> {
     }
 }
 
-/// The default branch of the repository with node ID `id`, or `None` if the token can't
-/// see it (GitHub will then refuse the mutation itself).
-async fn default_branch(st: &AppState, token: &str, id: &str) -> anyhow::Result<Option<String>> {
+/// Owner login and default branch of the repository with node ID `id`, or `None` if the
+/// token can't see it (GitHub will then refuse the mutation itself).
+async fn repo_info(
+    st: &AppState,
+    token: &str,
+    id: &str,
+) -> anyhow::Result<Option<(String, String)>> {
     let v = graphql(
         st,
         token,
-        "query($id: ID!) { node(id: $id) { ... on Repository { defaultBranchRef { name } } } }",
+        "query($id: ID!) { node(id: $id) { ... on Repository { owner { login } defaultBranchRef { name } } } }",
         json!({ "id": id }),
     )
     .await?;
-    Ok(v["data"]["node"]["defaultBranchRef"]["name"]
+    let node = &v["data"]["node"];
+    Ok(node["owner"]["login"]
         .as_str()
-        .map(str::to_string))
+        .zip(node["defaultBranchRef"]["name"].as_str())
+        .map(|(o, b)| (o.to_string(), b.to_string())))
 }
 
 /// One GraphQL call of Ferryman's own.

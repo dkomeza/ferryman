@@ -55,7 +55,10 @@ async fn fake_github() -> (String, Seen) {
                 let id = b["variables"]["id"].as_str().unwrap_or("");
                 let q = b["query"].as_str().unwrap_or("");
                 if q.contains("defaultBranchRef") {
-                    return Json(json!({"data": {"node": {"defaultBranchRef": {"name": "main"}}}}));
+                    return Json(json!({"data": {"node": {
+                        "owner": {"login": "dkomeza"},
+                        "defaultBranchRef": {"name": "main"}
+                    }}}));
                 }
                 if q.contains("node(id: $id) { id }") {
                     let mine = (auth.ends_with("11") && id.starts_with("D_"))
@@ -197,6 +200,11 @@ async fn denials_never_reach_github() {
         ),
         (
             json!({"query": "mutation { createPullRequest(input: {repositoryId: \"R_D\", baseRefName: \"main\", headRefName: \"main\", title: \"t\"}) { clientMutationId } }"}),
+            StatusCode::FORBIDDEN,
+            "pull_request.head",
+        ),
+        (
+            json!({"query": "mutation { createPullRequest(input: {repositoryId: \"R_D\", baseRefName: \"main\", headRefName: \"someone:develop\", title: \"t\"}) { clientMutationId } }"}),
             StatusCode::FORBIDDEN,
             "pull_request.head",
         ),
