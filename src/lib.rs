@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod crypto;
+pub mod dashboard;
 pub mod db;
 pub mod environments;
 pub mod error;

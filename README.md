@@ -47,3 +47,15 @@ cargo fmt
 ```
 
 Logging is controlled with `FERRYMAN_LOG` (an `EnvFilter`, default `info`).
+
+### Dashboard
+
+The dashboard is a SvelteKit single-page app in [`web/`](web) (static adapter, Tailwind, Svelte 5). `web/build` is compiled into the binary with `rust-embed`, so build the frontend before a release build:
+
+```sh
+npm --prefix web ci
+npm --prefix web run build      # writes web/build
+cargo build --release           # embeds it
+```
+
+Without `web/build`, `cargo build` still works and the dashboard host shows a placeholder page. While working on the UI, run `ferryman serve` on `127.0.0.1:8080` and `npm --prefix web run dev`; Vite proxies `/ui-api` to it (override with `FERRYMAN_URL`) with `Host` set to `FERRYMAN_DASHBOARD_HOST` (default `localhost`, so start Ferryman with that dashboard host or export the same variable for both). Run `npm --prefix web run check` before pushing.

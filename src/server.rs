@@ -8,7 +8,7 @@ use axum::{
     extract::{Request, State},
     http::{StatusCode, header},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Response},
+    response::{IntoResponse, Response},
     routing::{any, get},
 };
 use serde_json::json;
@@ -18,7 +18,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::{
     config::{Config, normalize_host},
-    db,
+    dashboard, db,
     error::{Deny, unauthorized},
     keys::{self, AuthError, Caller},
     rest,
@@ -168,14 +168,16 @@ async fn not_found() -> impl IntoResponse {
 }
 
 // ---------------------------------------------------------------------------
-// Dashboard host: SPA + /ui-api. Placeholder until the dashboard slice.
+// Dashboard host: SPA + /ui-api.
 
 fn dashboard_router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
-        .fallback(|| async {
-            Html("<!doctype html><title>Ferryman</title><h1>Ferryman</h1><p>The dashboard is not built yet.</p>")
-        })
+        // Unknown API paths answer JSON, not the SPA shell.
+        .route("/ui-api", any(not_found))
+        .route("/ui-api/{*rest}", any(not_found))
+        .fallback(get(dashboard::asset))
+        .layer(middleware::from_fn(dashboard::security_headers))
         .with_state(state)
 }
 
