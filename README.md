@@ -38,6 +38,18 @@ ferryman backup /backups/ferryman-$(date +%F).db
 
 Keys look like `fm_<8 hex prefix>_<64 hex>`. Agents send them as `Authorization: Bearer <key>` or `Authorization: token <key>` (what `gh` sends with `GH_ENTERPRISE_TOKEN`). Only a SHA-256 hash is stored.
 
+## Dashboard login
+
+The dashboard host signs you in with GitHub. Create an OAuth App (GitHub → Settings → Developer settings → OAuth Apps) with the callback URL `https://<dashboard_host>/auth/callback`, then set:
+
+```sh
+export FERRYMAN_GITHUB_CLIENT_ID=Ov23li...
+export FERRYMAN_GITHUB_CLIENT_SECRET=...           # keep it out of the config file
+export FERRYMAN_ADMIN_GITHUB_IDS=106035813         # numeric GitHub user IDs allowed in
+```
+
+Only IDs in `admin_github_ids` get a session (7 days, `HttpOnly`/`Secure`/`SameSite=Strict` cookie). Removing an ID from the list cuts off its sessions on the next request. Keep Pangolin SSO on the dashboard host as a second layer.
+
 ## Developing
 
 ```sh

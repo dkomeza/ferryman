@@ -29,6 +29,12 @@ pub struct FileConfig {
     pub json_logs: bool,
     /// Upstream REST API base. Only changed for tests.
     pub github_api_url: String,
+    /// github.com base for OAuth (authorize, token exchange). Only changed for tests.
+    pub github_web_url: String,
+    /// OAuth client (an OAuth App or a GitHub App's client) for dashboard login.
+    pub github_client_id: Option<String>,
+    /// Prefer the `FERRYMAN_GITHUB_CLIENT_SECRET` env var.
+    pub github_client_secret: Option<String>,
 }
 
 impl Default for FileConfig {
@@ -44,6 +50,9 @@ impl Default for FileConfig {
             log_retention_days: 90,
             json_logs: false,
             github_api_url: crate::github::DEFAULT_API_URL.to_string(),
+            github_web_url: "https://github.com".to_string(),
+            github_client_id: None,
+            github_client_secret: None,
         }
     }
 }
@@ -61,6 +70,9 @@ pub struct Config {
     pub log_retention_days: u32,
     pub json_logs: bool,
     pub github_api_url: String,
+    pub github_web_url: String,
+    /// `(client_id, client_secret)` when dashboard login is configured.
+    pub github_oauth: Option<(String, String)>,
 }
 
 impl std::fmt::Debug for Config {
@@ -75,6 +87,11 @@ impl std::fmt::Debug for Config {
             .field("admin_github_ids", &self.admin_github_ids)
             .field("log_retention_days", &self.log_retention_days)
             .field("github_api_url", &self.github_api_url)
+            .field("github_web_url", &self.github_web_url)
+            .field(
+                "github_oauth",
+                &self.github_oauth.as_ref().map(|(id, _)| (id, "<redacted>")),
+            )
             .finish()
     }
 }
@@ -132,6 +149,15 @@ impl FileConfig {
         if let Some(v) = get("FERRYMAN_GITHUB_API_URL") {
             self.github_api_url = v;
         }
+        if let Some(v) = get("FERRYMAN_GITHUB_WEB_URL") {
+            self.github_web_url = v;
+        }
+        if let Some(v) = get("FERRYMAN_GITHUB_CLIENT_ID") {
+            self.github_client_id = Some(v);
+        }
+        if let Some(v) = get("FERRYMAN_GITHUB_CLIENT_SECRET") {
+            self.github_client_secret = Some(v);
+        }
         if let Some(v) = get("FERRYMAN_JSON_LOGS") {
             self.json_logs = matches!(v.as_str(), "1" | "true" | "yes");
         }
@@ -155,6 +181,11 @@ impl FileConfig {
                 .as_deref()
                 .context("master key is required (FERRYMAN_MASTER_KEY); generate one with `ferryman gen-master-key`")?,
         )?;
+        let github_oauth = match (self.github_client_id, self.github_client_secret) {
+            (Some(id), Some(secret)) if !id.is_empty() && !secret.is_empty() => Some((id, secret)),
+            (None, None) => None,
+            _ => bail!("set both github_client_id and github_client_secret, or neither"),
+        };
         Ok(Config {
             listen: self.listen,
             agent_host,
@@ -166,6 +197,8 @@ impl FileConfig {
             log_retention_days: self.log_retention_days,
             json_logs: self.json_logs,
             github_api_url: self.github_api_url,
+            github_web_url: self.github_web_url.trim_end_matches('/').to_string(),
+            github_oauth,
         })
     }
 }

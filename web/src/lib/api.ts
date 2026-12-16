@@ -9,8 +9,11 @@ export class ApiError extends Error {
 	}
 }
 
+// The session's CSRF token, set by the root layout from `GET /ui-api/session`.
+let csrfToken = '';
+
 async function call<T>(method: string, path: string, body?: unknown, f: typeof fetch = fetch): Promise<T> {
-	const headers: Record<string, string> = { 'x-ferryman-csrf': '1' };
+	const headers: Record<string, string> = { 'x-ferryman-csrf': csrfToken };
 	if (body !== undefined) headers['content-type'] = 'application/json';
 	const res = await f(`/ui-api${path}`, {
 		method,
@@ -21,6 +24,12 @@ async function call<T>(method: string, path: string, body?: unknown, f: typeof f
 	const data = await res.json().catch(() => ({}));
 	if (!res.ok) throw new ApiError(res.status, data.message ?? `${res.status} ${res.statusText}`);
 	return data as T;
+}
+
+export interface Session {
+	github_id: number;
+	login: string;
+	csrf_token: string;
 }
 
 export interface EnvironmentSummary {
@@ -88,6 +97,17 @@ export interface Identity {
 const env = (name: string) => `/environments/${encodeURIComponent(name)}`;
 
 export const api = {
+	async session(f?: typeof fetch): Promise<Session | null> {
+		try {
+			const s = await call<Session>('GET', '/session', undefined, f);
+			csrfToken = s.csrf_token;
+			return s;
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 401) return null;
+			throw e;
+		}
+	},
+	logout: () => call<void>('POST', '/logout'),
 	environments: (f?: typeof fetch) => call<EnvironmentSummary[]>('GET', '/environments', undefined, f),
 	environment: (name: string, f?: typeof fetch) => call<Environment>('GET', env(name), undefined, f),
 	createEnvironment: (name: string, description: string) =>
