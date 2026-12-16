@@ -10,6 +10,7 @@ pub mod github;
 pub mod identities;
 pub mod keys;
 pub mod net;
+pub mod policy;
 pub mod proxy;
 pub mod server;
 pub mod tokens;
