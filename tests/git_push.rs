@@ -2,7 +2,6 @@
 //! repository standing in for GitHub (`git receive-pack --stateless-rpc`).
 
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
@@ -17,9 +16,10 @@ use axum::{
     routing::{get, post},
 };
 use ferryman::git::{
-    commands::Oid,
+    commands::{Commands, Oid},
+    pack::{HashKind, PackCommits},
     pktline,
-    push::{self, NoScan, PackScanner, Push, Upstream},
+    push::{self, NoScan, Push, Upstream},
     rules::GitRules,
 };
 use futures_util::StreamExt;
@@ -102,36 +102,9 @@ impl Upstream for LocalUpstream {
     }
 }
 
-/// Stands in for pack scanning by reading the client's own repository.
-struct ClientScanner(HashMap<Oid, Vec<Oid>>);
-
-impl ClientScanner {
-    fn new(work: &Path) -> Self {
-        let all = git(work, &["rev-list", "--parents", "--all"]);
-        let map = all
-            .lines()
-            .map(|l| {
-                let mut ids = l.split(' ').map(|s| Oid::parse(s).unwrap());
-                (ids.next().unwrap(), ids.collect())
-            })
-            .collect();
-        Self(map)
-    }
-}
-
-impl PackScanner for ClientScanner {
-    fn feed(&mut self, _: &[u8]) -> Result<(), String> {
-        Ok(())
-    }
-    fn parents(&self, c: &Oid) -> Option<&[Oid]> {
-        self.0.get(c).map(Vec::as_slice)
-    }
-}
-
 #[derive(Clone)]
 struct St {
     up: Arc<LocalUpstream>,
-    work: PathBuf,
     scan: bool,
     max_push: u64,
 }
@@ -166,7 +139,7 @@ async fn receive(State(st): State<St>, headers: HeaderMap, body: Body) -> Respon
         push::receive_pack(
             p,
             st.up.clone(),
-            |_| ClientScanner::new(&st.work),
+            |c: &Commands| PackCommits::new(HashKind::of(c)),
             &headers,
             body,
         )
@@ -209,7 +182,6 @@ impl Env {
             up: Arc::new(LocalUpstream {
                 repo: remote.clone(),
             }),
-            work: work.clone(),
             scan,
             max_push,
         };
@@ -370,4 +342,22 @@ async fn oversized_push_is_refused_and_untouched() {
             .stdout
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn pack_scanner_proves_new_commits() {
+    let env = Env::new(true, 1 << 20).await;
+    env.commit("c2");
+    let c3 = env.commit("c3");
+    let (ok, out) = env.push(&["HEAD:refs/heads/claude/a"]).await;
+    assert!(ok, "{out}");
+    assert_eq!(env.remote_ref("claude/a"), c3);
+
+    // A rewrite is still caught when every new commit is visible.
+    git(&env.work, &["reset", "-q", "--hard", "HEAD~2"]);
+    env.commit("c2 rewritten");
+    let (ok, out) = env.push(&["+HEAD:refs/heads/claude/a"]).await;
+    assert!(!ok);
+    assert!(out.contains("git.force_push"), "{out}");
+    assert_eq!(env.remote_ref("claude/a"), c3);
 }
