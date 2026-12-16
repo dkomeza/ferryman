@@ -35,6 +35,8 @@ pub struct TokenBroker {
     last_sync: Mutex<HashMap<i64, Instant>>,
     /// Serialises minting so concurrent misses don't each mint a token.
     mint: tokio::sync::Mutex<()>,
+    /// Serialises lookup-triggered syncs so concurrent misses share one refresh.
+    sync: tokio::sync::Mutex<()>,
 }
 
 impl TokenBroker {
@@ -48,6 +50,7 @@ impl TokenBroker {
             tokens: Mutex::default(),
             last_sync: Mutex::default(),
             mint: tokio::sync::Mutex::new(()),
+            sync: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -108,14 +111,21 @@ impl TokenBroker {
         if let Some(id) = self.lookup(identity_id, owner).await? {
             return Ok(Some(id));
         }
-        let recently = self
-            .last_sync
-            .lock()
-            .unwrap()
-            .get(&identity_id)
-            .is_some_and(|t| t.elapsed() < MIN_SYNC_INTERVAL);
-        if recently {
-            return Ok(None);
+        let _guard = self.sync.lock().await;
+        // Another caller may have synced while we waited.
+        if let Some(id) = self.lookup(identity_id, owner).await? {
+            return Ok(Some(id));
+        }
+        {
+            // Record the attempt before calling GitHub, so failures also respect the cooldown.
+            let mut last = self.last_sync.lock().unwrap();
+            if last
+                .get(&identity_id)
+                .is_some_and(|t| t.elapsed() < MIN_SYNC_INTERVAL)
+            {
+                return Ok(None);
+            }
+            last.insert(identity_id, Instant::now());
         }
         self.sync_installations(identity_id).await?;
         self.lookup(identity_id, owner).await

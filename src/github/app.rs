@@ -95,7 +95,10 @@ impl AppClient {
             .request(method, format!("{}{path}", self.api_base))
             .bearer_auth(self.jwt()?)
             .header("accept", "application/vnd.github+json")
-            .header("x-github-api-version", "2022-11-28"))
+            .header("x-github-api-version", "2022-11-28")
+            // Bounds the whole exchange, body included, so a stalled GitHub can't hold
+            // the token broker's locks forever.
+            .timeout(std::time::Duration::from_secs(30)))
     }
 
     pub async fn installations(&self) -> Result<Vec<Installation>> {
