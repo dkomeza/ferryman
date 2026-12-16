@@ -548,9 +548,24 @@ async fn overview_stats() {
         (Some(2), Some(1), Some(1))
     );
 
+    // A day before the 7-day range (whole UTC days ending today) counts nowhere.
+    let today = now.div_euclid(86_400_000) * 86_400_000;
+    sqlx::query("INSERT INTO request_log (ts, environment_id, kind, method, path, status, decision, latency_ms) VALUES (?, 1, 'rest', 'GET', '/old', 200, 'allow', 1)")
+        .bind(today - 7 * 86_400_000 + 1).execute(&st.db).await.unwrap();
+    let (_, b) = req(&app, Method::GET, "/stats?days=7&environment=dev", None).await;
+    assert_eq!(b["by_environment"][0]["requests"], 12);
+
+    // Past retention: old rollups plus recent raw rows, even before the rollup job has run.
     let (_, b) = req(&app, Method::GET, "/stats?days=3650", None).await;
     assert_eq!(b["from_rollups"], true);
     assert_eq!(b["daily"][0]["day"], "2026-06-01");
+    let total: i64 = b["daily"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["requests"].as_i64().unwrap())
+        .sum();
+    assert_eq!(total, 40 + 15);
     assert_eq!(
         req(&app, Method::GET, "/stats?environment=nope", None)
             .await

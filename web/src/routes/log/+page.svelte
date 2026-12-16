@@ -8,6 +8,11 @@
 	const PAGE = 100;
 	let { data }: PageProps = $props();
 	let filter = $state(untrack(() => ({ ...data.filter })));
+	// Back/Forward changes the URL-backed filter without remounting the page.
+	$effect.pre(() => {
+		filter = { ...data.filter };
+	});
+	let loading = $state(false);
 	let error: string | null = $state(null);
 	// Older pages, tied to the first page they continue. A new first page (filters
 	// changed) makes them stale, so they drop out without an effect.
@@ -25,6 +30,8 @@
 	}
 
 	async function loadOlder() {
+		if (loading) return;
+		loading = true;
 		error = null;
 		try {
 			const base = data.rows;
@@ -32,6 +39,8 @@
 			older = { base, rows: [...(current?.rows ?? []), ...next], more: next.length === PAGE };
 		} catch (e) {
 			error = (e as Error).message;
+		} finally {
+			loading = false;
 		}
 	}
 
@@ -113,6 +122,6 @@
 	{/if}
 </div>
 {#if more && rows.length > 0}
-	<button onclick={loadOlder} class="mt-3 text-sm text-teal-700 hover:underline dark:text-teal-400">Load older</button>
+	<button onclick={loadOlder} disabled={loading} class="mt-3 text-sm text-teal-700 hover:underline disabled:opacity-50 dark:text-teal-400">{loading ? 'Loading…' : 'Load older'}</button>
 {/if}
 <ErrorBanner message={error} />
