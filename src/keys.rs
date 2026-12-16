@@ -82,6 +82,41 @@ pub async fn revoke(pool: &SqlitePool, key_id: i64) -> Result<bool> {
     Ok(r.rows_affected() == 1)
 }
 
+/// A key as the dashboard lists it. Never includes the hash.
+#[derive(Debug, serde::Serialize, sqlx::FromRow)]
+pub struct Listed {
+    pub id: i64,
+    pub prefix: String,
+    pub label: String,
+    pub expires_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+    pub last_used_at: Option<i64>,
+    pub created_at: i64,
+}
+
+pub async fn list(pool: &SqlitePool, environment_id: i64) -> Result<Vec<Listed>> {
+    Ok(sqlx::query_as(
+        "SELECT id, prefix, label, expires_at, revoked_at, last_used_at, created_at
+         FROM keys WHERE environment_id = ? ORDER BY revoked_at IS NOT NULL, created_at DESC, id DESC",
+    )
+    .bind(environment_id)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Revoke a key only if it belongs to `environment_id`.
+pub async fn revoke_in(pool: &SqlitePool, environment_id: i64, key_id: i64) -> Result<bool> {
+    let r = sqlx::query(
+        "UPDATE keys SET revoked_at = ? WHERE id = ? AND environment_id = ? AND revoked_at IS NULL",
+    )
+    .bind(now_s())
+    .bind(key_id)
+    .bind(environment_id)
+    .execute(pool)
+    .await?;
+    Ok(r.rows_affected() == 1)
+}
+
 /// Who a valid key belongs to.
 #[derive(Debug, Clone)]
 pub struct Caller {
