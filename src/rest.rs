@@ -167,7 +167,7 @@ fn first_owner(policy: &Policy) -> Option<String> {
 }
 
 /// Repo names to narrow the token to for `owner`. `None` (all repos) if `owner/*` is allowed.
-fn repositories_for(policy: &Policy, owner: &str) -> Option<Vec<String>> {
+pub(crate) fn repositories_for(policy: &Policy, owner: &str) -> Option<Vec<String>> {
     let mut names = Vec::new();
     for p in &policy.repos {
         let Some((o, r)) = p.split_once('/') else {

@@ -98,7 +98,7 @@ fn agent_router(state: AppState) -> Router {
     let authed = Router::new()
         .route("/api/v3", any(rest::handle))
         .route("/api/v3/{*path}", any(rest::handle))
-        .route("/api/graphql", any(not_yet))
+        .route("/api/graphql", any(crate::graphql::handler::handle))
         .route("/{owner}/{repo}/{*rest}", any(git_entry))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_key));
 
@@ -143,13 +143,6 @@ async fn git_entry(
     if !repo.ends_with(".git") {
         return not_found().await.into_response();
     }
-    not_implemented(&st, &caller)
-}
-
-async fn not_yet(
-    State(st): State<AppState>,
-    axum::Extension(caller): axum::Extension<Caller>,
-) -> Response {
     not_implemented(&st, &caller)
 }
 

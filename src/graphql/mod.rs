@@ -7,7 +7,9 @@
 //! left to the narrowed installation token, as the design says.
 
 pub mod document;
+pub mod handler;
 pub mod mutations;
+pub mod route;
 
 use axum::http::StatusCode;
 use serde_json::{Map, Value};
@@ -17,7 +19,7 @@ use mutations::ArgRule;
 
 use crate::{
     error::Deny,
-    policy::{Capability, Effect, Policy, endpoints::Class},
+    policy::{Capabilities, Capability, Effect, Policy, endpoints::Class},
 };
 
 /// A check the engine can't do without asking GitHub; the handler runs it before forwarding.
@@ -34,6 +36,9 @@ pub struct Allowed {
     /// Mutation names, for the request log.
     pub mutations: Vec<String>,
     pub deferred: Vec<Deferred>,
+    /// What the installation token needs: the environment's toggles, plus any capability
+    /// an extra allow rule opened.
+    pub token_capabilities: Capabilities,
 }
 
 pub fn check(policy: &Policy, req: &Request, body_len: u64) -> Result<Allowed, Deny> {
@@ -64,6 +69,7 @@ pub fn check(policy: &Policy, req: &Request, body_len: u64) -> Result<Allowed, D
 
     let mut mutations = Vec::new();
     let mut deferred = Vec::new();
+    let mut token_capabilities = policy.capabilities;
     for field in &parsed.mutations {
         if field.name == "__typename" {
             continue;
@@ -71,12 +77,16 @@ pub fn check(policy: &Policy, req: &Request, body_len: u64) -> Result<Allowed, D
         if let Some(d) = check_mutation(policy, field)? {
             deferred.push(d);
         }
+        if let Some((Class::Cap(c), _)) = mutations::classify(&field.name) {
+            token_capabilities = token_capabilities.with(&[c]);
+        }
         mutations.push(field.name.clone());
     }
     Ok(Allowed {
         parsed,
         mutations,
         deferred,
+        token_capabilities,
     })
 }
 
