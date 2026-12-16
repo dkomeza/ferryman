@@ -7,12 +7,23 @@ use axum::{
     http::{HeaderMap, Method, StatusCode},
     response::IntoResponse,
 };
-use ferryman::proxy::{Upstream, forward, read_body};
+use ferryman::{
+    github::http_client,
+    proxy::{Upstream, forward, read_body},
+};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 
-async fn echo(req: Request) -> impl IntoResponse {
+async fn echo(req: Request) -> axum::response::Response {
     let (parts, body) = req.into_parts();
+    if parts.uri.path() == "/repos/old/name/issues" {
+        let host = parts.headers["host"].to_str().unwrap();
+        return (
+            StatusCode::MOVED_PERMANENTLY,
+            [("location", format!("http://{host}/repositories/1/issues"))],
+        )
+            .into_response();
+    }
     let headers: serde_json::Map<String, Value> = parts
         .headers
         .iter()
@@ -39,6 +50,7 @@ async fn echo(req: Request) -> impl IntoResponse {
             "body": String::from_utf8_lossy(&body),
         })),
     )
+        .into_response()
 }
 
 async fn upstream() -> String {
@@ -55,7 +67,7 @@ async fn upstream() -> String {
 #[tokio::test]
 async fn swaps_credentials_filters_headers_and_rewrites_links() {
     let base = upstream().await;
-    let http = reqwest::Client::new();
+    let http = http_client();
     let up = Upstream {
         http: &http,
         api_base: &base,
@@ -100,7 +112,7 @@ async fn swaps_credentials_filters_headers_and_rewrites_links() {
 #[tokio::test]
 async fn link_and_location_point_back_at_the_gateway() {
     let base = upstream().await;
-    let http = reqwest::Client::new();
+    let http = http_client();
     let up = Upstream {
         http: &http,
         api_base: &base,
@@ -131,7 +143,7 @@ async fn oversized_bodies_are_refused() {
 
 #[tokio::test]
 async fn unreachable_upstream_is_a_502() {
-    let http = reqwest::Client::new();
+    let http = http_client();
     let up = Upstream {
         http: &http,
         api_base: "http://127.0.0.1:1",
@@ -139,4 +151,29 @@ async fn unreachable_upstream_is_a_502() {
     };
     let res = forward(&up, Method::GET, "/x", &HeaderMap::new(), Bytes::new(), "t").await;
     assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
+async fn redirects_are_returned_not_followed() {
+    let base = upstream().await;
+    let http = http_client();
+    let up = Upstream {
+        http: &http,
+        api_base: &base,
+        gateway_base: "https://gh.example.com/api/v3",
+    };
+    let res = forward(
+        &up,
+        Method::POST,
+        "/repos/old/name/issues",
+        &HeaderMap::new(),
+        Bytes::from_static(b"{}"),
+        "t",
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        res.headers()["location"],
+        "https://gh.example.com/api/v3/repositories/1/issues"
+    );
 }
