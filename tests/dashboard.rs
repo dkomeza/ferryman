@@ -27,10 +27,10 @@ async fn setup() -> axum::Router {
     }
     .validate()
     .unwrap();
-    app(AppState {
-        cfg: Arc::new(cfg),
-        db: db::connect_memory().await.unwrap(),
-    })
+    app(AppState::new(
+        Arc::new(cfg),
+        db::connect_memory().await.unwrap(),
+    ))
 }
 
 async fn get(app: &axum::Router, host: &str, path: &str, etag: Option<&str>) -> Response {

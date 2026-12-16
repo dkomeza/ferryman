@@ -63,10 +63,10 @@ async fn setup(oauth: bool) -> axum::Router {
     }
     .validate()
     .unwrap();
-    app(AppState {
-        cfg: Arc::new(cfg),
-        db: db::connect_memory().await.unwrap(),
-    })
+    app(AppState::new(
+        Arc::new(cfg),
+        db::connect_memory().await.unwrap(),
+    ))
 }
 
 async fn get_(app: &axum::Router, path: &str, cookie: Option<&str>) -> Response {

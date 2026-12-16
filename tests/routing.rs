@@ -24,10 +24,7 @@ async fn setup() -> (axum::Router, AppState) {
     }
     .validate()
     .unwrap();
-    let state = AppState {
-        cfg: Arc::new(cfg),
-        db: db::connect_memory().await.unwrap(),
-    };
+    let state = AppState::new(Arc::new(cfg), db::connect_memory().await.unwrap());
     (app(state.clone()), state)
 }
 
@@ -89,7 +86,7 @@ async fn agent_routes_require_a_valid_key() {
     let (s, body) = call(
         &app,
         "gh.example.com",
-        "/api/v3/user",
+        "/api/graphql",
         Some(&format!("token {}", k.plaintext)),
     )
     .await;

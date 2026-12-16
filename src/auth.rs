@@ -6,8 +6,6 @@
 //! 256 random bits; only their SHA-256 is stored, next to a per-session CSRF token that
 //! every `/ui-api` call must echo in `X-Ferryman-Csrf`.
 
-use std::sync::LazyLock;
-
 use anyhow::{Context, Result, bail};
 use axum::{
     extract::{Query, State},
@@ -24,8 +22,6 @@ use crate::{config::Config, db::now_s, server::AppState};
 pub const SESSION_COOKIE: &str = "__Host-fm_session";
 const STATE_COOKIE: &str = "__Host-fm_oauth_state";
 const SESSION_TTL_S: i64 = 7 * 86_400;
-
-static HTTP: LazyLock<reqwest::Client> = LazyLock::new(crate::github::http_client);
 
 fn random_hex(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
@@ -137,7 +133,7 @@ pub async fn callback(
             "The login link expired or was opened in another browser. Try again.",
         );
     }
-    let user = match github_user(&st.cfg, &code).await {
+    let user = match github_user(&st.http, &st.cfg, &code).await {
         Ok(u) => u,
         Err(e) => {
             tracing::warn!(error = %e, "github login failed");
@@ -186,14 +182,14 @@ pub async fn callback(
         .into_response()
 }
 
-async fn github_user(cfg: &Config, code: &str) -> Result<GitHubUser> {
+async fn github_user(http: &reqwest::Client, cfg: &Config, code: &str) -> Result<GitHubUser> {
     #[derive(Deserialize)]
     struct TokenResponse {
         access_token: Option<String>,
         error: Option<String>,
     }
     let (client_id, client_secret) = cfg.github_oauth.as_ref().context("login not configured")?;
-    let tok: TokenResponse = HTTP
+    let tok: TokenResponse = http
         .post(format!("{}/login/oauth/access_token", cfg.github_web_url))
         .header(header::ACCEPT, "application/json")
         .json(&serde_json::json!({
@@ -209,7 +205,7 @@ async fn github_user(cfg: &Config, code: &str) -> Result<GitHubUser> {
     let Some(token) = tok.access_token else {
         bail!("token exchange failed: {}", tok.error.unwrap_or_default());
     };
-    Ok(HTTP
+    Ok(http
         .get(format!("{}/user", cfg.github_api_url))
         .bearer_auth(token)
         .header(header::ACCEPT, "application/vnd.github+json")
