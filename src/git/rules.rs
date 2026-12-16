@@ -164,21 +164,46 @@ fn patterns(rules: &GitRules) -> String {
 }
 
 /// Glob match: `*` is any run of characters except `/`, `**` any run including `/`,
-/// `?` one character except `/`. Everything else is literal.
+/// `?` one character except `/`. Everything else is literal. Matches characters, not
+/// bytes, in O(pattern × name) time, since `name` comes from the client.
 pub fn glob(pattern: &str, name: &str) -> bool {
-    fn go(p: &[u8], n: &[u8]) -> bool {
-        match p {
-            [] => n.is_empty(),
-            [b'*', b'*', rest @ ..] => (0..=n.len()).any(|i| go(rest, &n[i..])),
-            [b'*', rest @ ..] => {
-                let seg = n.iter().position(|&b| b == b'/').unwrap_or(n.len());
-                (0..=seg).any(|i| go(rest, &n[i..]))
-            }
-            [b'?', rest @ ..] => matches!(n, [c, tail @ ..] if *c != b'/' && go(rest, tail)),
-            [c, rest @ ..] => matches!(n, [d, tail @ ..] if c == d && go(rest, tail)),
-        }
+    enum Tok {
+        Lit(char),
+        Any,
+        Star,
+        DoubleStar,
     }
-    go(pattern.as_bytes(), name.as_bytes())
+    let mut toks = Vec::new();
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        toks.push(match c {
+            '*' if chars.peek() == Some(&'*') => {
+                chars.next();
+                Tok::DoubleStar
+            }
+            '*' => Tok::Star,
+            '?' => Tok::Any,
+            c => Tok::Lit(c),
+        });
+    }
+    let n: Vec<char> = name.chars().collect();
+    // row[j]: do toks[i..] match n[j..]? Filled from the last token backwards.
+    let mut next = vec![false; n.len() + 1];
+    next[n.len()] = true;
+    for tok in toks.iter().rev() {
+        let mut row = vec![false; n.len() + 1];
+        for j in (0..=n.len()).rev() {
+            let c = n.get(j).copied();
+            row[j] = match tok {
+                Tok::Lit(l) => c == Some(*l) && next[j + 1],
+                Tok::Any => c.is_some_and(|c| c != '/') && next[j + 1],
+                Tok::Star => next[j] || (c.is_some_and(|c| c != '/') && row[j + 1]),
+                Tok::DoubleStar => next[j] || (c.is_some() && row[j + 1]),
+            };
+        }
+        next = row;
+    }
+    next[0]
 }
 
 #[cfg(test)]
@@ -312,5 +337,18 @@ mod tests {
         assert!(!glob("exact", "exactly"));
         assert!(glob("v?", "v1"));
         assert!(!glob("v?", "v/"));
+        assert!(glob("fix-?", "fix-é"));
+        assert!(!glob("fix-??", "fix-é"));
+        assert!(glob("**", ""));
+        assert!(glob("a**b", "a/x/b"));
+    }
+
+    #[test]
+    fn glob_is_not_exponential() {
+        let name = format!("claude/{}", "-".repeat(1000));
+        let t = std::time::Instant::now();
+        assert!(!glob("claude/*-*-*-*-*-*-fix", &name));
+        assert!(!glob("**-**-**-**-**-fix", &name));
+        assert!(t.elapsed() < std::time::Duration::from_secs(1));
     }
 }
