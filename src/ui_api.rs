@@ -131,6 +131,12 @@ async fn create_env(
     State(st): State<AppState>,
     Json(body): Json<CreateEnv>,
 ) -> Result<(StatusCode, Json<environments::Detail>), ApiError> {
+    // Validate before inserting so a rejected request leaves nothing behind.
+    if body.description.len() > 500 {
+        return Err(ApiError::Invalid(
+            "description is limited to 500 bytes".into(),
+        ));
+    }
     let id = match environments::create(&st.db, &body.name).await {
         Ok(id) => id,
         Err(e) if is_unique_violation(&e) => {
