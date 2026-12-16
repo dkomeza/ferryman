@@ -7,6 +7,7 @@ pub mod dashboard;
 pub mod db;
 pub mod environments;
 pub mod error;
+pub mod git;
 pub mod github;
 pub mod identities;
 pub mod keys;
