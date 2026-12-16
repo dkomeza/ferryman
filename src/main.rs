@@ -2,7 +2,10 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use ferryman::{config::FileConfig, crypto::MasterKey, db, environments, keys, server};
+use ferryman::{
+    config::FileConfig, crypto::MasterKey, db, environments, github, identities, keys, server,
+    tokens::TokenBroker,
+};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Parser)]
@@ -29,6 +32,29 @@ enum Cmd {
     /// Manage environment keys.
     #[command(subcommand)]
     Key(KeyCmd),
+    /// Manage identities (GitHub Apps).
+    #[command(subcommand)]
+    Identity(IdentityCmd),
+}
+
+#[derive(Subcommand)]
+enum IdentityCmd {
+    /// Register a GitHub App from its ID and downloaded private key.
+    Add {
+        #[arg(long)]
+        app_id: i64,
+        #[arg(long)]
+        slug: String,
+        #[arg(long)]
+        name: Option<String>,
+        /// Path to the App's `.pem` private key.
+        #[arg(long)]
+        key_file: PathBuf,
+    },
+    /// List identities.
+    List,
+    /// Refresh an identity's installations from GitHub (also checks the key works).
+    Sync { app_id: i64 },
 }
 
 #[derive(Subcommand)]
@@ -91,6 +117,55 @@ async fn main() -> Result<()> {
                 }
                 EnvCmd::Freeze { name } => set_frozen(&pool, &name, true).await?,
                 EnvCmd::Unfreeze { name } => set_frozen(&pool, &name, false).await?,
+            }
+            Ok(())
+        }
+        Cmd::Identity(c) => {
+            let cfg = file_cfg.validate()?;
+            let pool = db::connect(&cfg.db_path).await?;
+            match c {
+                IdentityCmd::Add {
+                    app_id,
+                    slug,
+                    name,
+                    key_file,
+                } => {
+                    let pem = std::fs::read(&key_file)
+                        .with_context(|| format!("reading {}", key_file.display()))?;
+                    let new = identities::NewIdentity {
+                        app_id,
+                        slug: &slug,
+                        name: name.as_deref().unwrap_or(&slug),
+                        private_key_pem: &pem,
+                    };
+                    let id = identities::create(&pool, &cfg.master_key, new).await?;
+                    eprintln!(
+                        "added identity {slug} (id {id}); run `ferryman identity sync {app_id}`"
+                    );
+                }
+                IdentityCmd::List => {
+                    for i in identities::list(&pool).await? {
+                        let key = if i.private_key_set {
+                            "key set"
+                        } else {
+                            "NO KEY"
+                        };
+                        println!("{:>4}  app {}  {}[bot]  {key}", i.id, i.app_id, i.slug);
+                    }
+                }
+                IdentityCmd::Sync { app_id } => {
+                    let ident = identities::by_app_id(&pool, app_id)
+                        .await?
+                        .with_context(|| format!("no identity with app id {app_id}"))?;
+                    let broker = TokenBroker::new(
+                        pool.clone(),
+                        cfg.master_key.clone(),
+                        github::http_client(),
+                        &cfg.github_api_url,
+                    );
+                    let n = broker.sync_installations(ident.id).await?;
+                    eprintln!("{}: {n} installation(s)", ident.slug);
+                }
             }
             Ok(())
         }
