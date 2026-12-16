@@ -2,7 +2,6 @@
 //! repository standing in for GitHub (`git receive-pack --stateless-rpc`).
 
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Arc,
@@ -17,9 +16,10 @@ use axum::{
     routing::{get, post},
 };
 use ferryman::git::{
-    commands::Oid,
+    commands::{Commands, Oid},
+    pack::{HashKind, PackCommits},
     pktline,
-    push::{self, NoScan, PackScanner, Push, Upstream},
+    push::{self, NoScan, Push, Upstream},
     rules::GitRules,
 };
 use futures_util::StreamExt;
@@ -105,39 +105,9 @@ impl Upstream for LocalUpstream {
     }
 }
 
-/// Stands in for pack scanning by reading the client's own repository.
-struct ClientScanner(HashMap<Oid, Vec<Oid>>);
-
-impl ClientScanner {
-    fn new(work: &Path) -> Self {
-        let all = git(work, &["rev-list", "--parents", "--all"]);
-        let map = all
-            .lines()
-            .map(|l| {
-                let mut ids = l.split(' ').map(|s| Oid::parse(s).unwrap());
-                (ids.next().unwrap(), ids.collect())
-            })
-            .collect();
-        Self(map)
-    }
-}
-
-impl PackScanner for ClientScanner {
-    fn feed(&mut self, _: &[u8]) -> Result<(), String> {
-        Ok(())
-    }
-    fn parents(&self, c: &Oid) -> Option<&[Oid]> {
-        self.0.get(c).map(Vec::as_slice)
-    }
-    fn forwardable(&self) -> u64 {
-        0
-    }
-}
-
 #[derive(Clone)]
 struct St {
     up: Arc<LocalUpstream>,
-    work: PathBuf,
     scan: bool,
     max_push: u64,
 }
@@ -172,7 +142,7 @@ async fn receive(State(st): State<St>, headers: HeaderMap, body: Body) -> Respon
         push::receive_pack(
             p,
             st.up.clone(),
-            |_| ClientScanner::new(&st.work),
+            |c: &Commands| PackCommits::new(HashKind::of(c)),
             &headers,
             body,
         )
@@ -215,7 +185,6 @@ impl Env {
             up: Arc::new(LocalUpstream {
                 repo: remote.clone(),
             }),
-            work: work.clone(),
             scan,
             max_push,
         };
@@ -379,6 +348,24 @@ async fn oversized_push_is_refused_and_untouched() {
 }
 
 #[tokio::test]
+async fn pack_scanner_proves_new_commits() {
+    let env = Env::new(true, 1 << 20).await;
+    env.commit("c2");
+    let c3 = env.commit("c3");
+    let (ok, out) = env.push(&["HEAD:refs/heads/claude/a"]).await;
+    assert!(ok, "{out}");
+    assert_eq!(env.remote_ref("claude/a"), c3);
+
+    // A rewrite is still caught when every new commit is visible.
+    git(&env.work, &["reset", "-q", "--hard", "HEAD~2"]);
+    env.commit("c2 rewritten");
+    let (ok, out) = env.push(&["+HEAD:refs/heads/claude/a"]).await;
+    assert!(!ok);
+    assert!(out.contains("git.force_push"), "{out}");
+    assert_eq!(env.remote_ref("claude/a"), c3);
+}
+
+#[tokio::test]
 async fn checksum_is_held_even_with_trailing_bytes() {
     // Force-update to an existing commit with an empty pack plus padding: the pack is
     // complete before the body ends, so Ferryman must hold the checksum itself.
@@ -405,14 +392,25 @@ async fn checksum_is_held_even_with_trailing_bytes() {
         repo: env.remote.clone(),
     });
     let rules = GitRules::default();
-    let p = Push {
-        rules: &rules,
-        max_push: 1 << 20,
-    };
-    let resp = push::receive_pack(p, up, |_| NoScan, &HeaderMap::new(), Body::from(body)).await;
-    let out = axum::body::to_bytes(resp.into_body(), 1 << 20)
-        .await
-        .unwrap();
-    assert!(String::from_utf8_lossy(&out).contains("git.force_push"));
-    assert_eq!(env.remote_ref("claude/b"), c2);
+    for scan in [false, true] {
+        let p = Push {
+            rules: &rules,
+            max_push: 1 << 20,
+        };
+        let body = Body::from(body.clone());
+        let resp = if scan {
+            let make = |c: &Commands| PackCommits::new(HashKind::of(c));
+            push::receive_pack(p, up.clone(), make, &HeaderMap::new(), body).await
+        } else {
+            push::receive_pack(p, up.clone(), |_| NoScan, &HeaderMap::new(), body).await
+        };
+        let out = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&out).contains("git.force_push"),
+            "scan={scan}"
+        );
+        assert_eq!(env.remote_ref("claude/b"), c2, "scan={scan}");
+    }
 }

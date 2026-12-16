@@ -21,12 +21,35 @@ use crate::{
     dashboard, db,
     error::{Deny, unauthorized},
     keys::{self, AuthError, Caller},
+    rest,
+    tokens::TokenBroker,
+    ui_api,
 };
 
 #[derive(Clone)]
 pub struct AppState {
     pub cfg: Arc<Config>,
     pub db: SqlitePool,
+    pub http: reqwest::Client,
+    pub tokens: Arc<TokenBroker>,
+}
+
+impl AppState {
+    pub fn new(cfg: Arc<Config>, db: SqlitePool) -> Self {
+        let http = crate::github::http_client();
+        let tokens = Arc::new(TokenBroker::new(
+            db.clone(),
+            cfg.master_key.clone(),
+            http.clone(),
+            &cfg.github_api_url,
+        ));
+        Self {
+            cfg,
+            db,
+            http,
+            tokens,
+        }
+    }
 }
 
 pub fn app(state: AppState) -> Router {
@@ -73,8 +96,8 @@ async fn healthz() -> &'static str {
 
 fn agent_router(state: AppState) -> Router {
     let authed = Router::new()
-        .route("/api/v3", any(not_yet))
-        .route("/api/v3/{*path}", any(not_yet))
+        .route("/api/v3", any(rest::handle))
+        .route("/api/v3/{*path}", any(rest::handle))
         .route("/api/graphql", any(not_yet))
         .route("/{owner}/{repo}/{*rest}", any(git_entry))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_key));
@@ -151,9 +174,7 @@ async fn not_found() -> impl IntoResponse {
 fn dashboard_router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
-        // Unknown API paths answer JSON, not the SPA shell.
-        .route("/ui-api", any(not_found))
-        .route("/ui-api/{*rest}", any(not_found))
+        .nest("/ui-api", ui_api::router(state.clone()))
         .fallback(get(dashboard::asset))
         .layer(middleware::from_fn(dashboard::security_headers))
         .with_state(state)
@@ -173,10 +194,7 @@ pub async fn serve(cfg: Config) -> Result<()> {
         dashboard_host = %cfg.dashboard_host,
         "ferryman listening"
     );
-    let app = app(AppState {
-        cfg: cfg.clone(),
-        db: db.clone(),
-    });
+    let app = app(AppState::new(cfg.clone(), db.clone()));
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
