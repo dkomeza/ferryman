@@ -151,7 +151,21 @@ export const api = {
 	createKey: (name: string, label: string, expires_in_days: number | null) =>
 		call<CreatedKey>('POST', `${env(name)}/keys`, { label, expires_in_days }),
 	revokeKey: (name: string, id: number) => call<void>('DELETE', `${env(name)}/keys/${id}`),
-	identities: (f?: typeof fetch) => call<Identity[]>('GET', '/identities', undefined, f)
+	identities: (f?: typeof fetch) => call<Identity[]>('GET', '/identities', undefined, f),
+	registerIdentity: (app_id: number, slug: string, name: string, private_key_pem: string) =>
+		call<{ id: number; installations: number }>('POST', '/identities', {
+			app_id,
+			slug,
+			name,
+			private_key_pem
+		}),
+	syncIdentity: (id: number) =>
+		call<{ installations: number }>('POST', `/identities/${id}/sync`),
+	identityManifest: (name: string, org: string) =>
+		call<{ action_url: string; manifest: unknown }>('POST', '/identities/manifest', {
+			name,
+			org: org || undefined
+		})
 };
 
 export function formatTime(unix: number | null): string {
