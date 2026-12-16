@@ -132,6 +132,16 @@ export interface LogFilter {
 	before?: number;
 }
 
+export interface Stats {
+	days: number;
+	from_rollups: boolean;
+	daily: { day: string; requests: number; denied: number; errors: number; pushes: number }[];
+	by_environment: { environment: string; requests: number; denied: number }[];
+	top_denied: { rule: string; count: number }[];
+	latency_p50: number | null;
+	latency_p95: number | null;
+}
+
 export interface Identity {
 	id: number;
 	app_id: number;
@@ -176,6 +186,13 @@ export const api = {
 	createKey: (name: string, label: string, expires_in_days: number | null) =>
 		call<CreatedKey>('POST', `${env(name)}/keys`, { label, expires_in_days }),
 	revokeKey: (name: string, id: number) => call<void>('DELETE', `${env(name)}/keys/${id}`),
+	stats: (days: number, environment: string, f?: typeof fetch) =>
+		call<Stats>(
+			'GET',
+			`/stats?${new URLSearchParams({ days: String(days), ...(environment ? { environment } : {}) })}`,
+			undefined,
+			f
+		),
 	log: (filter: LogFilter, f?: typeof fetch) => {
 		const params = new URLSearchParams();
 		for (const [k, v] of Object.entries(filter)) if (v) params.set(k, String(v));

@@ -18,7 +18,7 @@ use subtle::ConstantTimeEq;
 
 use crate::{
     auth, db, environments, keys, policy_edit::PolicyUpdate, server::AppState, ui_identities,
-    ui_log,
+    ui_log, ui_stats,
 };
 
 pub const CSRF_HEADER: &str = "x-ferryman-csrf";
@@ -37,6 +37,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/identities", get(list_identities))
         .merge(ui_identities::routes())
         .merge(ui_log::routes())
+        .merge(ui_stats::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,

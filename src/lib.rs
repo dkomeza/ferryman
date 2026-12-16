@@ -22,3 +22,4 @@ pub mod tokens;
 pub mod ui_api;
 pub mod ui_identities;
 pub mod ui_log;
+pub mod ui_stats;
