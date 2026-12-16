@@ -219,13 +219,17 @@ fn opening_a_pr_defers_the_head_check() {
         a.deferred,
         vec![Deferred::HeadNotDefaultBranch {
             repository_id: "R_1".into(),
-            head: "claude/x".into()
+            head: "claude/x".into(),
+            head_owner: Some("dkomeza".into()),
         }]
     );
     let fork = r#"mutation { createPullRequest(input: {repositoryId: "R_1", headRepositoryId: "R_2", baseRefName: "main", headRefName: "main", title: "t"}) { clientMutationId } }"#;
     let a = run(&p, &req(fork)).unwrap();
     assert!(
         matches!(&a.deferred[0], Deferred::HeadNotDefaultBranch { repository_id, .. } if repository_id == "R_2")
+    );
+    assert!(
+        matches!(&a.deferred[0], Deferred::HeadNotDefaultBranch { head_owner: None, head, .. } if head == "main")
     );
     let missing = r#"mutation { createPullRequest(input: {repositoryId: "R_1", baseRefName: "main", title: "t"}) { clientMutationId } }"#;
     assert_eq!(rule(&p, &req(missing)), "pull_request.head");
