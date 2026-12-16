@@ -21,6 +21,10 @@ use super::{
 const MAX_COMMIT: usize = 1 << 20;
 /// Total commit bytes kept per push.
 const MAX_STORED: usize = 64 << 20;
+/// Inflated bytes allowed per push: a base plus a multiple of the compressed bytes
+/// read, so decompression work stays proportional to the pack (no zlib bombs).
+const INFLATE_BASE: u64 = 64 << 20;
+const INFLATE_RATIO: u64 = 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HashKind {
@@ -76,6 +80,7 @@ pub struct PackCommits {
     contents: HashMap<u64, Vec<u8>>,
     by_oid: HashMap<Oid, u64>,
     stored: usize,
+    inflated: u64,
     error: Option<String>,
 }
 
@@ -91,6 +96,7 @@ impl PackCommits {
             contents: HashMap::new(),
             by_oid: HashMap::new(),
             stored: 0,
+            inflated: 0,
             error: None,
         }
     }
@@ -157,6 +163,10 @@ impl PackCommits {
                 let used = (obj.inflate.total_in() - in0) as usize;
                 let made = (obj.inflate.total_out() - out0) as usize;
                 obj.produced += made;
+                self.inflated += made as u64;
+                if self.inflated > INFLATE_BASE + INFLATE_RATIO * (self.offset + used as u64) {
+                    return Err("pack inflates too much to check".into());
+                }
                 if obj.produced > obj.size {
                     return Err("object larger than its header says".into());
                 }
@@ -372,21 +382,25 @@ pub fn apply_delta(base: &[u8], delta: &[u8]) -> Option<Vec<u8>> {
     (out.len() == target).then_some(out)
 }
 
-/// Reads the `parent` lines from a commit's header.
+/// Reads a commit's parents the way git does: a `tree` line, then the contiguous
+/// `parent` lines right after it. A `parent`-looking line anywhere else in the header
+/// is not a parent and must not count as ancestry.
 fn parse_parents(commit: &[u8], hash: HashKind) -> Result<Vec<Oid>, String> {
+    let mut lines = commit.split(|&b| b == b'\n');
+    if !lines.next().is_some_and(|l| l.starts_with(b"tree ")) {
+        return Err("commit does not start with a tree line".into());
+    }
     let mut parents = Vec::new();
-    for line in commit.split(|&b| b == b'\n') {
-        if line.is_empty() {
+    for line in lines {
+        let Some(id) = line.strip_prefix(b"parent ") else {
             break;
-        }
-        if let Some(id) = line.strip_prefix(b"parent ") {
-            let id = std::str::from_utf8(id)
-                .ok()
-                .and_then(Oid::parse)
-                .filter(|o| o.as_str().len() == hash.len() * 2)
-                .ok_or("bad parent line in commit")?;
-            parents.push(id);
-        }
+        };
+        let id = std::str::from_utf8(id)
+            .ok()
+            .and_then(Oid::parse)
+            .filter(|o| o.as_str().len() == hash.len() * 2)
+            .ok_or("bad parent line in commit")?;
+        parents.push(id);
     }
     Ok(parents)
 }
@@ -554,6 +568,43 @@ mod tests {
             2
         );
         assert!(parse_parents(c.as_bytes(), HashKind::Sha256).is_err());
-        assert!(parse_parents(b"parent zz\n", HashKind::Sha1).is_err());
+        assert!(
+            parse_parents(format!("tree {a}\nparent zz\n").as_bytes(), HashKind::Sha1).is_err()
+        );
+        assert!(parse_parents(format!("parent {a}\n").as_bytes(), HashKind::Sha1).is_err());
+        // Only the parent lines right after `tree` count, as in git.
+        let late = format!("tree {a}\nauthor x\ncommitter x\nparent {a}\n\nmsg\n");
+        assert!(
+            parse_parents(late.as_bytes(), HashKind::Sha1)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn zlib_bombs_are_bounded() {
+        use flate2::{Compression, write::ZlibEncoder};
+        use std::io::Write;
+        // One blob of 128 MiB of zeros compresses to about 128 KiB.
+        let size: u64 = 128 << 20;
+        let mut z = ZlibEncoder::new(Vec::new(), Compression::fast());
+        let zeros = vec![0u8; 1 << 20];
+        for _ in 0..128 {
+            z.write_all(&zeros).unwrap();
+        }
+        let data = z.finish().unwrap();
+        let mut pack = b"PACK\0\0\0\x02\0\0\0\x01".to_vec();
+        let mut hdr = vec![0x80 | (3 << 4) | (size & 15) as u8];
+        let mut rest = size >> 4;
+        while rest > 0 {
+            hdr.push(((rest & 0x7f) as u8) | if rest >> 7 > 0 { 0x80 } else { 0 });
+            rest >>= 7;
+        }
+        pack.extend(hdr);
+        pack.extend(data);
+        let mut s = PackCommits::new(HashKind::Sha1);
+        let err = pack.chunks(4096).try_for_each(|c| s.feed(c)).unwrap_err();
+        assert_eq!(err, "pack inflates too much to check");
+        assert!(s.inflated < (INFLATE_BASE + INFLATE_RATIO * pack.len() as u64) + (64 << 10));
     }
 }
