@@ -31,7 +31,13 @@ export default defineConfig({
 		})
 	],
 	server: {
-		// `npm run dev` talks to a local `ferryman serve` for the JSON API.
-		proxy: { '/ui-api': process.env.FERRYMAN_URL ?? 'http://127.0.0.1:8080' }
+		// `npm run dev` talks to a local `ferryman serve` for the JSON API. Ferryman routes by
+		// Host, so send its dashboard host rather than Vite's.
+		proxy: {
+			'/ui-api': {
+				target: process.env.FERRYMAN_URL ?? 'http://127.0.0.1:8080',
+				headers: { host: process.env.FERRYMAN_DASHBOARD_HOST ?? 'localhost' }
+			}
+		}
 	}
 });
