@@ -16,6 +16,7 @@ pub mod net;
 pub mod policy;
 pub mod policy_edit;
 pub mod proxy;
+pub mod rest;
 pub mod server;
 pub mod tokens;
 pub mod ui_api;

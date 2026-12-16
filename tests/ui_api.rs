@@ -37,10 +37,7 @@ async fn setup_with_admins(admins: Vec<u64>) -> (T, AppState) {
     }
     .validate()
     .unwrap();
-    let state = AppState {
-        cfg: Arc::new(cfg),
-        db: db::connect_memory().await.unwrap(),
-    };
+    let state = AppState::new(Arc::new(cfg), db::connect_memory().await.unwrap());
     let cookie = auth::start_session(&state.db, 42, "dawid").await.unwrap();
     let csrf: String = sqlx::query_scalar("SELECT csrf_token FROM sessions")
         .fetch_one(&state.db)
