@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { goto, invalidateAll } from '$app/navigation';
-	import { api, formatTime, type CreatedKey, type Key } from '#lib/api.ts';
+	import { api, formatTime, type CreatedKey, type Key, type PolicyUpdate } from '#lib/api.ts';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
+	import PolicyEditor from '#lib/components/PolicyEditor.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -76,7 +77,10 @@
 		return 'active';
 	}
 
-	const capabilities = ['read', 'issues', 'comments', 'pull_requests', 'reviews', 'approve', 'push'];
+	async function savePolicy(p: PolicyUpdate) {
+		await api.updatePolicy(env.name, p);
+		await invalidateAll();
+	}
 </script>
 
 <a href="/environments" class="text-sm text-slate-500 hover:underline">← Environments</a>
@@ -167,23 +171,7 @@
 
 <section class={card}>
 	<h2 class="font-medium">Access</h2>
-	<p class="mt-1 text-sm text-slate-500">Policy editing comes with the rules engine. Current settings:</p>
-	<dl class="mt-3 grid grid-cols-[10rem_1fr] gap-y-2 text-sm">
-		<dt class="text-slate-500">Preset</dt>
-		<dd>{env.preset}</dd>
-		<dt class="text-slate-500">Capabilities</dt>
-		<dd class="flex flex-wrap gap-1">
-			{#each capabilities as c (c)}
-				<span class={['rounded px-1.5 py-0.5 text-xs', env.capabilities[c] ? 'bg-teal-100 text-teal-800 dark:bg-teal-900 dark:text-teal-200' : 'bg-slate-100 text-slate-400 line-through dark:bg-slate-800']}>{c}</span>
-			{/each}
-		</dd>
-		<dt class="text-slate-500">Repos</dt>
-		<dd>{env.repos.length ? env.repos.join(', ') : 'none'}</dd>
-		<dt class="text-slate-500">Push branches</dt>
-		<dd class="font-mono">{env.git_rules.branches.join(', ')}</dd>
-		<dt class="text-slate-500">Route reads</dt>
-		<dd>{env.route_reads ? 'yes' : 'no'}</dd>
-	</dl>
+	<PolicyEditor {env} identities={data.identities} onsave={savePolicy} />
 </section>
 
 <section class="{card} border-red-200 dark:border-red-900">

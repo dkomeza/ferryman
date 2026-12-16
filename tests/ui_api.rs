@@ -329,3 +329,90 @@ async fn identities_never_expose_secrets() {
     let text = ids.to_string();
     assert!(!text.contains("_enc") && !text.contains("secret"), "{text}");
 }
+
+fn policy() -> Value {
+    json!({
+        "identity_id": null,
+        "preset": "contributor",
+        "capabilities": {"approve": true},
+        "repos": ["dkomeza/ferryman", " CycleIQ/* ", ""],
+        "git_rules": {"branches": ["claude/*", "bot/**"], "force_push": false, "delete": true, "tags": false, "workflows": false},
+        "extra_rules": [{"effect": "deny", "kind": "rest", "method": "delete", "pattern": "/repos/*/*/labels/*"}],
+        "max_body": 262144,
+        "max_push": 209715200,
+        "route_reads": true
+    })
+}
+
+#[tokio::test]
+async fn policy_is_validated_and_saved() {
+    let (app, st) = setup().await;
+    req(
+        &app,
+        Method::POST,
+        "/environments",
+        Some(json!({"name": "dev"})),
+    )
+    .await;
+    let (s, e) = req(
+        &app,
+        Method::PUT,
+        "/environments/dev/policy",
+        Some(policy()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{e}");
+    // Preset wins over the toggles sent with it.
+    assert_eq!(e["preset"], "contributor");
+    assert_eq!(e["capabilities"]["push"], true);
+    assert_eq!(e["capabilities"]["approve"], false);
+    assert_eq!(e["repos"], json!(["dkomeza/ferryman", "CycleIQ/*"]));
+    assert_eq!(e["git_rules"]["branches"], json!(["claude/*", "bot/**"]));
+    assert_eq!(e["extra_rules"][0]["method"], "DELETE");
+    assert_eq!(e["route_reads"], true);
+
+    // The rules engine sees the same policy.
+    let id = e["id"].as_i64().unwrap();
+    let p = ferryman::environments::load_policy(&st.db, id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(p.repo_allowed("cycleiq", "anything"));
+    assert!(!p.repo_allowed("other", "ferryman"));
+
+    let mut custom = policy();
+    custom["preset"] = json!("custom");
+    custom["capabilities"] = json!({"read": true, "approve": true});
+    let (_, e) = req(&app, Method::PUT, "/environments/dev/policy", Some(custom)).await;
+    assert_eq!(e["capabilities"]["approve"], true);
+    assert_eq!(e["capabilities"]["push"], false);
+
+    for (field, value) in [
+        ("repos", json!(["no-slash"])),
+        ("repos", json!(["a/b/c"])),
+        ("git_rules", json!({"branches": ["refs/heads/main"]})),
+        (
+            "extra_rules",
+            json!([{"effect": "allow", "kind": "graphql", "method": "POST", "pattern": "x"}]),
+        ),
+        (
+            "extra_rules",
+            json!([{"effect": "allow", "kind": "rest", "method": "TRACE", "pattern": "/x"}]),
+        ),
+        ("max_body", json!(10)),
+        ("max_push", json!(1u64 << 40)),
+        ("identity_id", json!(5)),
+    ] {
+        let mut p = policy();
+        p[field] = value.clone();
+        let (s, b) = req(&app, Method::PUT, "/environments/dev/policy", Some(p)).await;
+        assert_eq!(
+            s,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{field} = {value}: {b}"
+        );
+    }
+    // Rejected updates changed nothing.
+    let (_, e) = req(&app, Method::GET, "/environments/dev", None).await;
+    assert_eq!(e["repos"], json!(["dkomeza/ferryman", "CycleIQ/*"]));
+}
