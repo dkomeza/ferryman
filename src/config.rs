@@ -27,6 +27,8 @@ pub struct FileConfig {
     pub log_retention_days: u32,
     /// Emit JSON logs instead of human-readable ones.
     pub json_logs: bool,
+    /// Upstream REST API base. Only changed for tests.
+    pub github_api_url: String,
 }
 
 impl Default for FileConfig {
@@ -41,6 +43,7 @@ impl Default for FileConfig {
             admin_github_ids: Vec::new(),
             log_retention_days: 90,
             json_logs: false,
+            github_api_url: crate::github::DEFAULT_API_URL.to_string(),
         }
     }
 }
@@ -57,6 +60,7 @@ pub struct Config {
     pub admin_github_ids: Vec<u64>,
     pub log_retention_days: u32,
     pub json_logs: bool,
+    pub github_api_url: String,
 }
 
 impl std::fmt::Debug for Config {
@@ -70,6 +74,7 @@ impl std::fmt::Debug for Config {
             .field("trusted_proxies", &self.trusted_proxies)
             .field("admin_github_ids", &self.admin_github_ids)
             .field("log_retention_days", &self.log_retention_days)
+            .field("github_api_url", &self.github_api_url)
             .finish()
     }
 }
@@ -124,6 +129,9 @@ impl FileConfig {
         if let Some(v) = get("FERRYMAN_LOG_RETENTION_DAYS") {
             self.log_retention_days = v.parse().context("FERRYMAN_LOG_RETENTION_DAYS")?;
         }
+        if let Some(v) = get("FERRYMAN_GITHUB_API_URL") {
+            self.github_api_url = v;
+        }
         if let Some(v) = get("FERRYMAN_JSON_LOGS") {
             self.json_logs = matches!(v.as_str(), "1" | "true" | "yes");
         }
@@ -157,6 +165,7 @@ impl FileConfig {
             admin_github_ids: self.admin_github_ids,
             log_retention_days: self.log_retention_days,
             json_logs: self.json_logs,
+            github_api_url: self.github_api_url,
         })
     }
 }
