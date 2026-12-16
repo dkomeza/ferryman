@@ -1,3 +1,49 @@
 # Ferryman
 
-Self-hosted GitHub & git gateway that lets AI agents act on GitHub as a GitHub App bot, with per-environment access rules. See DESIGN.md.
+Self-hosted GitHub & git gateway that lets AI agents act on GitHub as a GitHub App bot, with per-environment access rules. See [DESIGN.md](DESIGN.md).
+
+## Status
+
+Being built in slices (see DESIGN.md):
+
+1. **Skeleton** — config, SQLite schema, host routing, environment keys, CLI, CI. ✅
+2. Identities (GitHub Apps) and installation-token minting.
+3. REST proxy with the policy engine.
+4. git push rules.
+5. GraphQL.
+6. Dashboard.
+
+Today the agent host authenticates keys and answers `501 not_implemented` for proxy routes.
+
+## Running
+
+```sh
+export FERRYMAN_MASTER_KEY=$(ferryman gen-master-key)   # keep this safe; losing it means re-uploading App keys
+export FERRYMAN_AGENT_HOST=gh.example.com
+export FERRYMAN_DASHBOARD_HOST=ferryman.example.com
+ferryman serve            # or: ferryman -c ferryman.toml serve
+```
+
+See [ferryman.example.toml](ferryman.example.toml) for every setting. Ferryman speaks plain HTTP and expects a reverse proxy (e.g. Pangolin) in front for TLS. `/healthz` answers on both hosts.
+
+Until the dashboard exists, environments and keys are managed from the CLI:
+
+```sh
+ferryman env create bldc-dev
+ferryman key create bldc-dev --label claude-cloud --expires-in-days 90   # prints the key once
+ferryman env freeze bldc-dev
+ferryman key revoke 3
+ferryman backup /backups/ferryman-$(date +%F).db
+```
+
+Keys look like `fm_<8 hex prefix>_<64 hex>`. Agents send them as `Authorization: Bearer <key>` or `Authorization: token <key>` (what `gh` sends with `GH_ENTERPRISE_TOKEN`). Only a SHA-256 hash is stored.
+
+## Developing
+
+```sh
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt
+```
+
+Logging is controlled with `FERRYMAN_LOG` (an `EnvFilter`, default `info`).

@@ -1,0 +1,22 @@
+# Ferryman config. Every key can also be set as an env var: FERRYMAN_<KEY in caps>.
+# Keep the master key out of this file: set FERRYMAN_MASTER_KEY instead
+# (generate one with `ferryman gen-master-key`).
+
+listen = "0.0.0.0:8080"
+
+# Hostnames, matched against the Host header the reverse proxy forwards.
+agent_host = "gh.example.com"          # Pangolin auth OFF
+dashboard_host = "ferryman.example.com" # Pangolin SSO ON
+
+db_path = "/data/ferryman.db"
+
+# Reverse proxy addresses whose X-Forwarded-For is trusted.
+trusted_proxies = ["172.18.0.2"]
+
+# GitHub user IDs allowed into the dashboard.
+admin_github_ids = [106035813]
+
+# Days of raw request log to keep. Daily rollups are kept forever.
+log_retention_days = 90
+
+json_logs = true
