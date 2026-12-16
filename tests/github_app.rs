@@ -147,3 +147,19 @@ async fn mints_narrowed_tokens_and_caches_them() {
     assert_ne!(b.token(7, id, 1, &req).await.unwrap(), t1);
     assert_eq!(fake.token_requests.lock().unwrap().len(), 4);
 }
+
+#[tokio::test]
+async fn concurrent_misses_share_one_sync() {
+    let (b, id, fake) = broker().await;
+    let b = Arc::new(b);
+    let tasks: Vec<_> = (0..8)
+        .map(|_| {
+            let b = b.clone();
+            tokio::spawn(async move { b.installation_for(id, "nobody").await.unwrap() })
+        })
+        .collect();
+    for t in tasks {
+        assert_eq!(t.await.unwrap(), None);
+    }
+    assert_eq!(*fake.installation_calls.lock().unwrap(), 1);
+}
