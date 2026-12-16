@@ -3,6 +3,7 @@
 
 pub mod config;
 pub mod crypto;
+pub mod dashboard;
 pub mod db;
 pub mod environments;
 pub mod error;
@@ -11,6 +12,7 @@ pub mod github;
 pub mod identities;
 pub mod keys;
 pub mod net;
+pub mod policy;
 pub mod proxy;
 pub mod server;
 pub mod tokens;
