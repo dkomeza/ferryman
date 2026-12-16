@@ -93,7 +93,7 @@ fn malformed_paths_are_denied() {
     for (m, path) in [
         ("PUT", "/repos/dkomeza/ferryman//pulls/1/merge"),
         ("PUT", "/repos/dkomeza/ferryman/pulls/1/../1/merge"),
-        ("PUT", "/repos/dkomeza/ferryman/pulls/1/%6Derge"),
+        ("PUT", "/repos/dkomeza/ferryman/pulls/1/x%2Fmerge"),
         ("GET", "/repos/dkomeza/./ferryman"),
         ("GET", "repos/dkomeza/ferryman"),
     ] {
