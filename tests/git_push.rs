@@ -55,6 +55,9 @@ impl Upstream for LocalUpstream {
     }
 
     async fn descends_from(&self, base: &Oid, head: &Oid) -> anyhow::Result<bool> {
+        // GitHub's compare call takes a while; give receive-pack time to act on
+        // anything it was sent too early.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         let st = Command::new("git")
             .current_dir(&self.repo)
             .args(["merge-base", "--is-ancestor", base.as_str(), head.as_str()])
@@ -360,4 +363,54 @@ async fn pack_scanner_proves_new_commits() {
     assert!(!ok);
     assert!(out.contains("git.force_push"), "{out}");
     assert_eq!(env.remote_ref("claude/a"), c3);
+}
+
+#[tokio::test]
+async fn checksum_is_held_even_with_trailing_bytes() {
+    // Force-update to an existing commit with an empty pack plus padding: the pack is
+    // complete before the body ends, so Ferryman must hold the checksum itself.
+    let env = Env::new(false, 1 << 20).await;
+    let c1 = env.remote_ref("main");
+    let c2 = env.commit("c2");
+    assert!(env.push(&["HEAD:refs/heads/claude/b"]).await.0);
+
+    let empty = Command::new("git")
+        .current_dir(&env.work)
+        .args(["pack-objects", "--stdout"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+        .stdout;
+    assert_eq!(&empty[..4], b"PACK");
+    let mut body =
+        pktline::encode(format!("{c2} {c1} refs/heads/claude/b\0report-status").as_bytes());
+    body.extend_from_slice(pktline::FLUSH);
+    body.extend(empty);
+    body.extend([0u8; 64]);
+
+    let up = Arc::new(LocalUpstream {
+        repo: env.remote.clone(),
+    });
+    let rules = GitRules::default();
+    for scan in [false, true] {
+        let p = Push {
+            rules: &rules,
+            max_push: 1 << 20,
+        };
+        let body = Body::from(body.clone());
+        let resp = if scan {
+            let make = |c: &Commands| PackCommits::new(HashKind::of(c));
+            push::receive_pack(p, up.clone(), make, &HeaderMap::new(), body).await
+        } else {
+            push::receive_pack(p, up.clone(), |_| NoScan, &HeaderMap::new(), body).await
+        };
+        let out = axum::body::to_bytes(resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&out).contains("git.force_push"),
+            "scan={scan}"
+        );
+        assert_eq!(env.remote_ref("claude/b"), c2, "scan={scan}");
+    }
 }

@@ -5,7 +5,8 @@
 //! 2. Stream the rest (the pack) to GitHub through [`Upstream`] without buffering it,
 //!    counting bytes against `max_push`.
 //! 3. When an update must be a fast-forward, feed the pack to a [`PackScanner`] on the
-//!    way through and hold back its final checksum. Once the pack has ended, prove each
+//!    way through and forward only the bytes it has read as objects, so the pack's
+//!    checksum (and anything after it) stays here. Once the body has ended, prove each
 //!    such update (walk parents from `new` to `old`, asking GitHub about commits that
 //!    are already there). Proven: send the checksum. Not proven: abort the upstream
 //!    request, which makes GitHub discard the truncated pack, and refuse the push.
@@ -28,8 +29,6 @@ use super::{
 
 /// Largest command list Ferryman buffers before the pack starts.
 pub const MAX_COMMANDS_LEN: usize = 1 << 20;
-/// Bytes held back from the end of the pack: its checksum (20 for SHA-1, 32 for SHA-256).
-const HOLD_BACK: usize = 32;
 /// Bounds on the fast-forward walk, so a crafted pack can't keep Ferryman busy.
 const MAX_WALK: usize = 200_000;
 const MAX_BOUNDARY: usize = 32;
@@ -59,10 +58,15 @@ pub trait PackScanner: Send {
     fn feed(&mut self, data: &[u8]) -> Result<(), String>;
     /// Parents of `commit` if the pack contained it.
     fn parents(&self, commit: &Oid) -> Option<&[Oid]>;
+    /// How many pack bytes are known to come before the pack's checksum, so they can
+    /// be forwarded before the proof. GitHub may apply the push as soon as it has the
+    /// checksum, whether or not the HTTP body has ended.
+    fn forwardable(&self) -> u64;
 }
 
 /// A scanner that never sees commits: fast-forwards can only be proven for commits
-/// that are already on GitHub. Used until pack scanning lands.
+/// that are already on GitHub, and the whole pack is held until the proof (bounded by
+/// `max_push`).
 pub struct NoScan;
 
 impl PackScanner for NoScan {
@@ -71,6 +75,9 @@ impl PackScanner for NoScan {
     }
     fn parents(&self, _: &Oid) -> Option<&[Oid]> {
         None
+    }
+    fn forwardable(&self) -> u64 {
+        0
     }
 }
 
@@ -102,6 +109,12 @@ pub async fn receive_pack<U: Upstream, S: PackScanner>(
     let mut buf = Vec::new();
     let (cmds, header_len) = loop {
         match commands::parse(&buf) {
+            Ok(Some((_, len))) if len > MAX_COMMANDS_LEN => {
+                return plain(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "Ferryman: ref update list is too large\n",
+                );
+            }
             Ok(Some(parsed)) => break parsed,
             Ok(None) if buf.len() > MAX_COMMANDS_LEN => {
                 return plain(
@@ -144,7 +157,8 @@ pub async fn receive_pack<U: Upstream, S: PackScanner>(
     let task = tokio::spawn(async move { up.receive_pack(body_from(rx)).await });
 
     let mut scanner = scanner(&cmds);
-    let hold = if need_ff.is_empty() { 0 } else { HOLD_BACK };
+    let check = !need_ff.is_empty();
+    let mut pack_sent = 0u64;
     let mut pending = buf.split_off(header_len);
     let mut size = pending.len() as u64;
     let mut scan_error = None;
@@ -163,12 +177,19 @@ pub async fn receive_pack<U: Upstream, S: PackScanner>(
             );
             return rejection(&cmds, &d);
         }
-        if hold > 0 && scan_error.is_none() {
+        if check && scan_error.is_none() {
             scan_error = scanner.feed(&chunk).err();
         }
         pending.extend_from_slice(&chunk);
-        if !ended_early && pending.len() > hold {
-            let rest = pending.split_off(pending.len() - hold);
+        let allowed = match (check, &scan_error) {
+            (false, _) => u64::MAX,
+            (true, Some(_)) => pack_sent,
+            (true, None) => scanner.forwardable(),
+        };
+        let n = (allowed.saturating_sub(pack_sent)).min(pending.len() as u64) as usize;
+        if !ended_early && n > 0 {
+            let rest = pending.split_off(n);
+            pack_sent += n as u64;
             ended_early = tx
                 .send(Ok(Bytes::from(std::mem::replace(&mut pending, rest))))
                 .await

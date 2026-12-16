@@ -260,6 +260,12 @@ impl PackScanner for PackCommits {
     fn parents(&self, commit: &Oid) -> Option<&[Oid]> {
         self.parents.get(commit).map(Vec::as_slice)
     }
+
+    /// Everything consumed so far is object data: the trailer is never consumed, so
+    /// `offset` stops at the checksum.
+    fn forwardable(&self) -> u64 {
+        self.offset
+    }
 }
 
 enum Base {
