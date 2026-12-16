@@ -52,6 +52,7 @@ struct Fake {
     /// Authorization headers seen on git requests.
     git_auth: Arc<Mutex<Vec<String>>>,
     token_reqs: Arc<Mutex<Vec<Value>>>,
+    gzip_seen: Arc<Mutex<Vec<String>>>,
 }
 
 async fn info_refs(
@@ -102,15 +103,27 @@ async fn rpc(
         let mut out = Vec::new();
         stdout.read_to_end(&mut out).await.map(|_| out)
     });
+    let gzip = headers.get("content-encoding").is_some_and(|v| v == "gzip");
+    if gzip {
+        f.gzip_seen.lock().unwrap().push(svc.clone());
+    }
     let mut stream = body.into_data_stream();
+    let mut raw = Vec::new();
     while let Some(chunk) = stream.next().await {
         match chunk {
+            Ok(c) if gzip => raw.extend_from_slice(&c),
             Ok(c) => stdin.write_all(&c).await.unwrap(),
             Err(_) => {
                 child.kill().await.unwrap();
                 return StatusCode::BAD_REQUEST.into_response();
             }
         }
+    }
+    if gzip {
+        let mut plain = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&raw[..]), &mut plain)
+            .expect("gzip body");
+        stdin.write_all(&plain).await.unwrap();
     }
     drop(stdin);
     let out = reader.await.unwrap().unwrap();
@@ -184,6 +197,7 @@ async fn setup() -> Env {
         repo: remote.clone(),
         git_auth: Arc::default(),
         token_reqs: Arc::default(),
+        gzip_seen: Arc::default(),
     };
     let tr = fake.token_reqs.clone();
     let gh = Router::new()
@@ -431,4 +445,37 @@ async fn missing_key_gets_401() {
     assert!(!ok);
     // The 401 makes git ask for credentials, which it can't here.
     assert!(out.contains("could not read Username"), "{out}");
+}
+
+#[tokio::test]
+async fn gzipped_fetch_requests_keep_their_encoding() {
+    let e = setup().await;
+    // Enough distinct wants that git gzips the upload-pack request (over 1 KiB).
+    let remote = e.remote.to_str().unwrap().to_string();
+    for i in 0..60 {
+        git(
+            &e.work,
+            &["commit", "-q", "--allow-empty", "-m", &format!("b{i}")],
+        );
+        git(
+            &e.work,
+            &["push", "-q", &remote, &format!("HEAD:refs/heads/b{i}")],
+        );
+    }
+    git(&e.work, &["reset", "-q", "--hard", "main@{1}"]);
+    git(&e.work, &["reflog", "expire", "--expire=now", "--all"]);
+    git(&e.work, &["gc", "-q", "--prune=now"]);
+    let (ok, out) = e
+        .git(&["fetch", "URL", "+refs/heads/*:refs/remotes/o/*"])
+        .await;
+    assert!(ok, "{out}");
+    assert!(
+        e.fake
+            .gzip_seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|s| s == "git-upload-pack"),
+        "git did not gzip the request; the test needs more refs"
+    );
 }

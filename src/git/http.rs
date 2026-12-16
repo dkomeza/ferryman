@@ -136,7 +136,11 @@ pub async fn handle(
     }
     match service {
         Service::UploadPack => up
-            .post(service, Body::from_stream(body.into_data_stream()))
+            .post(
+                service,
+                headers.get(header::CONTENT_ENCODING).cloned(),
+                Body::from_stream(body.into_data_stream()),
+            )
             .await
             .unwrap_or_else(bad_gateway),
         Service::ReceivePack => {
@@ -269,8 +273,14 @@ impl GitHub {
         Ok(relay(res))
     }
 
-    async fn post(&self, service: Service, body: Body) -> anyhow::Result<Response> {
-        let res = self
+    /// `encoding` is the client's `Content-Encoding` (git gzips large fetch requests).
+    async fn post(
+        &self,
+        service: Service,
+        encoding: Option<header::HeaderValue>,
+        body: Body,
+    ) -> anyhow::Result<Response> {
+        let mut req = self
             .http
             .post(format!("{}/{}", self.repo_url, service.name()))
             .header(header::AUTHORIZATION, self.basic())
@@ -281,7 +291,11 @@ impl GitHub {
             .header(
                 header::ACCEPT,
                 format!("application/x-{}-result", service.name()),
-            )
+            );
+        if let Some(enc) = encoding {
+            req = req.header(header::CONTENT_ENCODING, enc.as_bytes());
+        }
+        let res = req
             .body(reqwest::Body::wrap_stream(body.into_data_stream()))
             .send()
             .await?;
@@ -320,7 +334,7 @@ impl Upstream for GitHub {
     }
 
     async fn receive_pack(&self, body: Body) -> anyhow::Result<Response> {
-        self.post(Service::ReceivePack, body).await
+        self.post(Service::ReceivePack, None, body).await
     }
 }
 
