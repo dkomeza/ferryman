@@ -375,11 +375,15 @@ fn extra_rules() {
         rule(&p, "POST", "/repos/dkomeza/ferryman/issues", None),
         Some("extra.deny")
     );
-    // Extra rules see the normalized path.
-    assert_eq!(
-        rule(&p, "POST", "/repos/dkomeza/ferryman/%69ssues", None),
-        Some("extra.deny")
-    );
+    // Extra rules see the canonical path: escapes, case and trailing slash can't dodge a deny.
+    for path in [
+        "/repos/dkomeza/ferryman/%69ssues",
+        "/repos/DKOMEZA/Ferryman/issues",
+        "/repos/dkomeza/ferryman/ISSUES",
+        "/repos/dkomeza/ferryman/issues/",
+    ] {
+        assert_eq!(rule(&p, "POST", path, None), Some("extra.deny"), "{path}");
+    }
     // GraphQL rules don't touch REST.
     allowed(&p, "GET", "/repos/dkomeza/ferryman", None);
 
