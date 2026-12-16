@@ -175,6 +175,7 @@ fn dashboard_router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .nest("/ui-api", ui_api::router(state.clone()))
+        .route("/app-manifest/callback", get(crate::manifest::callback))
         .fallback(get(dashboard::asset))
         .layer(middleware::from_fn(dashboard::security_headers))
         .with_state(state)
