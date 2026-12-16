@@ -173,7 +173,10 @@ impl ExtraRule {
                 .method
                 .as_deref()
                 .is_none_or(|m| m.eq_ignore_ascii_case(method))
-            && glob::matches(&self.pattern, path)
+            && glob::matches(
+                &self.pattern.to_ascii_lowercase(),
+                &path.to_ascii_lowercase(),
+            )
     }
 }
 
@@ -290,8 +293,13 @@ pub fn check_rest(policy: &Policy, req: &RestRequest) -> Result<Allowed, Deny> {
         return Err(policy.deny("path.invalid", "the request path is malformed"));
     }
     // Extra rules and the repo scope see the same normalized path as the endpoint table.
+    // Canonical form: escapes normalized, no trailing slash. Extra rules match it
+    // case-insensitively, like the endpoint table and the repo scope do.
     let path = endpoints::normalize(req.path).unwrap_or_default();
-    let path = path.as_str();
+    let path = match path.strip_suffix('/') {
+        Some(p) if !p.is_empty() => p,
+        _ => path.as_str(),
+    };
 
     let extra = |effect| {
         policy
