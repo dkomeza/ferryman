@@ -1,0 +1,108 @@
+// Typed client for the dashboard JSON API (`/ui-api`, see src/ui_api.rs).
+
+export class ApiError extends Error {
+	constructor(
+		public status: number,
+		message: string
+	) {
+		super(message);
+	}
+}
+
+async function call<T>(method: string, path: string, body?: unknown, f: typeof fetch = fetch): Promise<T> {
+	const headers: Record<string, string> = { 'x-ferryman-csrf': '1' };
+	if (body !== undefined) headers['content-type'] = 'application/json';
+	const res = await f(`/ui-api${path}`, {
+		method,
+		headers,
+		body: body === undefined ? undefined : JSON.stringify(body)
+	});
+	if (res.status === 204) return undefined as T;
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) throw new ApiError(res.status, data.message ?? `${res.status} ${res.statusText}`);
+	return data as T;
+}
+
+export interface EnvironmentSummary {
+	id: number;
+	name: string;
+	description: string;
+	preset: string;
+	frozen: boolean;
+	identity: string | null;
+	repos: number;
+	active_keys: number;
+}
+
+export interface Environment {
+	id: number;
+	name: string;
+	description: string;
+	identity_id: number | null;
+	preset: string;
+	capabilities: Record<string, boolean>;
+	git_rules: { branches: string[]; force_push: boolean; delete: boolean; tags: boolean; workflows: boolean };
+	max_body: number;
+	max_push: number;
+	route_reads: boolean;
+	frozen: boolean;
+	created_at: number;
+	updated_at: number;
+	repos: string[];
+}
+
+export interface Key {
+	id: number;
+	prefix: string;
+	label: string;
+	expires_at: number | null;
+	revoked_at: number | null;
+	last_used_at: number | null;
+	created_at: number;
+}
+
+export interface CreatedKey {
+	id: number;
+	prefix: string;
+	key: string;
+	expires_at: number | null;
+}
+
+export interface Identity {
+	id: number;
+	app_id: number;
+	slug: string;
+	name: string;
+	private_key_set: boolean;
+	client_id: string | null;
+	created_at: number;
+	installations: {
+		installation_id: number;
+		account_login: string;
+		account_type: string;
+		repository_selection: string;
+		suspended: boolean;
+	}[];
+}
+
+const env = (name: string) => `/environments/${encodeURIComponent(name)}`;
+
+export const api = {
+	environments: (f?: typeof fetch) => call<EnvironmentSummary[]>('GET', '/environments', undefined, f),
+	environment: (name: string, f?: typeof fetch) => call<Environment>('GET', env(name), undefined, f),
+	createEnvironment: (name: string, description: string) =>
+		call<Environment>('POST', '/environments', { name, description }),
+	updateEnvironment: (name: string, patch: { description?: string; frozen?: boolean }) =>
+		call<Environment>('PATCH', env(name), patch),
+	deleteEnvironment: (name: string) => call<void>('DELETE', env(name)),
+	keys: (name: string, f?: typeof fetch) => call<Key[]>('GET', `${env(name)}/keys`, undefined, f),
+	createKey: (name: string, label: string, expires_in_days: number | null) =>
+		call<CreatedKey>('POST', `${env(name)}/keys`, { label, expires_in_days }),
+	revokeKey: (name: string, id: number) => call<void>('DELETE', `${env(name)}/keys/${id}`),
+	identities: (f?: typeof fetch) => call<Identity[]>('GET', '/identities', undefined, f)
+};
+
+export function formatTime(unix: number | null): string {
+	if (unix === null) return '—';
+	return new Date(unix * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
