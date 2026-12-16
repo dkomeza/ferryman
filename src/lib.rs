@@ -6,6 +6,7 @@ pub mod crypto;
 pub mod db;
 pub mod environments;
 pub mod error;
+pub mod git;
 pub mod keys;
 pub mod net;
 pub mod server;

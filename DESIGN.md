@@ -87,7 +87,7 @@ Token permissions requested per environment follow the capabilities: e.g. `conte
 - `branches`: glob list, default `claude/*`.
 - Always denied: pushing to the repo's default branch.
 - Toggles, all off by default: force-push (non-fast-forward), branch delete, tags, workflow file changes (enforced by GitHub via the missing `workflows` token permission).
-- Ferryman reads the pkt-line ref-update commands at the start of `git-receive-pack`, checks each ref, then streams the rest of the request to GitHub without buffering. Force-push detection: GitHub's `report-status` is not enough, so Ferryman checks `old..new` ancestry with `GET /repos/{o}/{r}/compare/{old}...{new}` (status `ahead` or `identical` = fast-forward) before forwarding. Zero `new` SHA = delete.
+- Ferryman reads the pkt-line ref-update commands at the start of `git-receive-pack`, checks each ref, then streams the rest of the request to GitHub without buffering. Zero `new` SHA = delete. Force-push detection: GitHub's `report-status` is not enough, and the compare API can't see `new` before the push lands (its commits are still in the pack), so Ferryman reads the commit objects as the pack streams through and holds back the pack's final checksum. When the pack ends it walks parents from `new`: reaching `old` proves a fast-forward; for each parent that isn't in the pack (already on GitHub) it asks `GET /repos/{o}/{r}/compare/{old}...{parent}` (status `ahead` or `identical`). Proven → send the checksum and let GitHub apply the push; not proven → drop the upstream request (a truncated pack updates nothing) and answer with the git error below.
 - On a deny, Ferryman answers with a valid git error (`ng <ref> <reason>` / `ERR`) so `git push` prints the rule.
 
 ## 6. Request handling
