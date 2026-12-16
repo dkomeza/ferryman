@@ -461,6 +461,7 @@ dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
  "clap",
+ "futures-util",
  "hex",
  "http-body-util",
  "rand",
