@@ -25,10 +25,7 @@ async fn setup() -> (axum::Router, AppState) {
     }
     .validate()
     .unwrap();
-    let state = AppState {
-        cfg: Arc::new(cfg),
-        db: db::connect_memory().await.unwrap(),
-    };
+    let state = AppState::new(Arc::new(cfg), db::connect_memory().await.unwrap());
     (app(state.clone()), state)
 }
 
