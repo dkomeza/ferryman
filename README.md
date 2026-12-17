@@ -4,16 +4,7 @@ Self-hosted GitHub & git gateway that lets AI agents act on GitHub as a GitHub A
 
 ## Status
 
-Being built in slices (see DESIGN.md):
-
-1. **Skeleton** — config, SQLite schema, host routing, environment keys, CLI, CI. ✅
-2. Identities (GitHub Apps) and installation-token minting.
-3. REST proxy with the policy engine.
-4. git push rules.
-5. GraphQL.
-6. Dashboard.
-
-Today the agent host authenticates keys and answers `501 not_implemented` for proxy routes.
+v0.1.0 implements every slice in DESIGN.md: the REST proxy with its rules engine, git push and fetch with push rules, GraphQL, GitHub App identities, and the dashboard. See the [releases](https://github.com/dkomeza/ferryman/releases) for binaries and the Docker image.
 
 ## Running
 
@@ -26,7 +17,7 @@ ferryman serve            # or: ferryman -c ferryman.toml serve
 
 See [ferryman.example.toml](ferryman.example.toml) for every setting. Ferryman speaks plain HTTP and expects a reverse proxy (e.g. Pangolin) in front for TLS. `/healthz` answers on both hosts.
 
-Until the dashboard exists, environments and keys are managed from the CLI:
+Environments and keys can also be managed from the CLI:
 
 ```sh
 ferryman env create bldc-dev
