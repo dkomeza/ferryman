@@ -43,6 +43,8 @@
 	let maxEnv = $derived(Math.max(1, ...data.stats.by_environment.map((e) => e.requests)));
 	const pct = (n: number, of: number) => (of ? `${((100 * n) / of).toFixed(1)}%` : '—');
 	const ms = (v: number | null) => (v === null ? '—' : `${v} ms`);
+	// Below this share left, the bar turns to the warning color.
+	const LOW = 0.1;
 	const card = 'rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900';
 </script>
 
@@ -146,3 +148,58 @@
 		{/if}
 	</section>
 </div>
+
+<section class="mt-6 {card}">
+	<h2 class="font-medium">GitHub rate limits</h2>
+	<p class="mt-1 text-xs text-slate-500">
+		Per installation, from GitHub's latest response to a proxied request. Not affected by the
+		filters above.
+	</p>
+	{#if data.rateLimits.length === 0}
+		<p class="mt-3 text-sm text-slate-500">
+			No installations yet. <a href="/identities" class="underline">Add an identity</a>.
+		</p>
+	{/if}
+	<ul class="mt-3 grid gap-4 md:grid-cols-2">
+		{#each data.rateLimits as inst (inst.installation_id)}
+			<li>
+				<div class="flex items-baseline justify-between gap-2 text-sm">
+					<span class="font-medium">{inst.account_login}</span>
+					<span class="text-xs text-slate-500">
+						{inst.identity}{inst.suspended ? ' · suspended' : ''}
+					</span>
+				</div>
+				{#if inst.resources.length === 0}
+					<p class="mt-1 text-xs text-slate-500">No requests since Ferryman started.</p>
+				{/if}
+				{#each inst.resources as r (r.resource)}
+					{@const left = r.limit ? r.remaining / r.limit : 0}
+					<div class="mt-2 text-xs">
+						<div class="flex justify-between">
+							<span class="font-mono">{r.resource}</span>
+							<span
+								class="tabular-nums text-slate-500"
+								title="Seen {new Date(r.observed_at).toLocaleString()}"
+							>
+								{r.remaining.toLocaleString()} / {r.limit.toLocaleString()} left · resets {new Date(r.reset * 1000).toLocaleTimeString([], { timeStyle: 'short' })}
+							</span>
+						</div>
+						<div
+							class="viz mt-1 h-2 rounded-sm bg-slate-100 dark:bg-slate-800"
+							role="meter"
+							aria-label="{inst.account_login} {r.resource} remaining"
+							aria-valuemin={0}
+							aria-valuemax={r.limit}
+							aria-valuenow={r.remaining}
+						>
+							<div
+								class="h-2 rounded-sm"
+								style="width: {100 * left}%; background: var({left < LOW ? '--series-2' : '--series-1'})"
+							></div>
+						</div>
+					</div>
+				{/each}
+			</li>
+		{/each}
+	</ul>
+</section>

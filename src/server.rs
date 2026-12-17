@@ -33,6 +33,8 @@ pub struct AppState {
     pub db: SqlitePool,
     pub http: reqwest::Client,
     pub tokens: Arc<TokenBroker>,
+    /// Latest GitHub rate-limit headers per installation, for the overview page.
+    pub rate_limits: Arc<crate::ratelimit::RateLimits>,
 }
 
 impl AppState {
@@ -49,6 +51,7 @@ impl AppState {
             db,
             http,
             tokens,
+            rate_limits: Arc::default(),
         }
     }
 }

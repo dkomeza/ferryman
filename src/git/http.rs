@@ -127,7 +127,7 @@ async fn serve(git: &Git<'_>, advertise: bool, headers: &HeaderMap, body: Body) 
     )
     .await
     {
-        Ok(t) => t,
+        Ok((_, t)) => t,
         Err(d) => return git.refuse(d, advertise),
     };
     let up = Arc::new(GitHub {

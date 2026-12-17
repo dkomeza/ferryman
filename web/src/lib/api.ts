@@ -147,6 +147,25 @@ export interface Stats {
 	latency_p95: number | null;
 }
 
+export interface RateLimit {
+	resource: string;
+	limit: number;
+	remaining: number;
+	used: number;
+	/** Unix seconds. */
+	reset: number;
+	/** Unix milliseconds. */
+	observed_at: number;
+}
+
+export interface InstallationLimits {
+	identity: string;
+	installation_id: number;
+	account_login: string;
+	suspended: boolean;
+	resources: RateLimit[];
+}
+
 export interface Identity {
 	id: number;
 	app_id: number;
@@ -199,6 +218,8 @@ export const api = {
 			undefined,
 			f
 		),
+	rateLimits: (f?: typeof fetch) =>
+		call<InstallationLimits[]>('GET', '/rate-limits', undefined, f),
 	log: (filter: LogFilter, f?: typeof fetch) => {
 		const params = new URLSearchParams();
 		for (const [k, v] of Object.entries(filter)) if (v) params.set(k, String(v));

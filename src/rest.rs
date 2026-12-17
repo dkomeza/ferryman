@@ -90,7 +90,8 @@ async fn run(
         Some(cap) => policy.capabilities.with(&[cap]).token_permissions(),
         None => policy.capabilities.token_permissions(),
     };
-    let token = installation_token(st, caller, &policy, &owner, permissions).await?;
+    let (installation, token) =
+        installation_token(st, caller, &policy, &owner, permissions).await?;
 
     let up = Upstream {
         http: &st.http,
@@ -125,7 +126,9 @@ async fn run(
         .await
         .map_err(|e| internal("loading identity", e.into()))?;
         let bot = format!("/users/{slug}%5Bbot%5D");
-        return Ok(proxy::forward(&up, method, &bot, headers, body, &token).await);
+        let res = proxy::forward(&up, method, &bot, headers, body, &token).await;
+        st.rate_limits.observe(installation, res.headers());
+        return Ok(res);
     }
 
     let path_and_query = uri
@@ -139,18 +142,20 @@ async fn run(
     } else {
         path_and_query.to_string()
     };
-    Ok(proxy::forward(&up, method, &path_and_query, headers, body, &token).await)
+    let res = proxy::forward(&up, method, &path_and_query, headers, body, &token).await;
+    st.rate_limits.observe(installation, res.headers());
+    Ok(res)
 }
 
-/// An installation token for `owner`, narrowed to the environment's repos on that owner
-/// and to `permissions`.
+/// The installation on `owner` and a token for it, narrowed to the environment's repos on
+/// that owner and to `permissions`.
 pub(crate) async fn installation_token(
     st: &AppState,
     caller: &Caller,
     policy: &Policy,
     owner: &str,
     permissions: std::collections::BTreeMap<String, String>,
-) -> Result<String, Deny> {
+) -> Result<(i64, String), Deny> {
     let internal = |what: &str, e: anyhow::Error| {
         tracing::error!(error = %e, environment = %caller.environment, "{what}");
         Deny::new("internal", format!("{what} failed"))
@@ -189,6 +194,7 @@ pub(crate) async fn installation_token(
     st.tokens
         .token(caller.environment_id, identity_id, installation, &req)
         .await
+        .map(|t| (installation, t))
         .map_err(|e| internal("minting token", e))
 }
 

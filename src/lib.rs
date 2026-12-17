@@ -19,6 +19,7 @@ pub mod net;
 pub mod policy;
 pub mod policy_edit;
 pub mod proxy;
+pub mod ratelimit;
 pub mod rest;
 pub mod server;
 pub mod tokens;

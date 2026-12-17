@@ -53,7 +53,17 @@ async fn fake_github() -> (String, Seen, Arc<Mutex<Vec<Value>>>) {
             seen.lock()
                 .unwrap()
                 .push((req.method().to_string(), req.uri().to_string(), auth));
-            (StatusCode::CREATED, Json(json!({"ok": true})))
+            (
+                StatusCode::CREATED,
+                [
+                    ("x-ratelimit-limit", "5000"),
+                    ("x-ratelimit-remaining", "4321"),
+                    ("x-ratelimit-used", "679"),
+                    ("x-ratelimit-reset", "4102444800"),
+                    ("x-ratelimit-resource", "core"),
+                ],
+                Json(json!({"ok": true})),
+            )
         })
         .with_state(seen.clone());
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -64,6 +74,7 @@ async fn fake_github() -> (String, Seen, Arc<Mutex<Vec<Value>>>) {
 
 struct Env {
     app: Router,
+    state: AppState,
     db: sqlx::SqlitePool,
     auth: String,
     seen: Seen,
@@ -113,6 +124,7 @@ async fn setup() -> Env {
     let k = keys::create(&st.db, env, "", None).await.unwrap();
     Env {
         db: st.db.clone(),
+        state: st.clone(),
         app: app(st),
         auth: format!("Bearer {}", k.plaintext),
         seen,
@@ -156,6 +168,13 @@ async fn allowed_request_is_forwarded_with_a_narrowed_token() {
     let tr = &e.token_reqs.lock().unwrap()[0];
     assert_eq!(tr["repositories"], json!(["ferryman"]));
     assert!(tr["permissions"].get("administration").is_none());
+    // The response's rate-limit headers are recorded for installation 11.
+    let rl = e.state.rate_limits.for_installation(11, 0);
+    assert_eq!(rl.len(), 1);
+    assert_eq!(
+        (rl[0].resource.as_str(), rl[0].remaining, rl[0].used),
+        ("core", 4321, 679)
+    );
 }
 
 #[tokio::test]

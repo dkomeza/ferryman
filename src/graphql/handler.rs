@@ -149,6 +149,7 @@ async fn run(
     };
     let bytes = Bytes::from(serde_json::to_vec(&out).expect("JSON values serialize"));
     let mut res = proxy::forward(&up, Method::POST, "/graphql", headers, bytes, &token).await;
+    st.rate_limits.observe(installation, res.headers());
     let operation = if allowed.mutations.is_empty() {
         req.operation_name.clone().unwrap_or_else(|| "query".into())
     } else {
