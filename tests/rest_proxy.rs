@@ -246,3 +246,13 @@ async fn extra_allow_rule_widens_the_token_for_that_capability() {
     let tr = e.token_reqs.lock().unwrap();
     assert_eq!(tr.last().unwrap()["permissions"]["issues"], "write");
 }
+
+#[tokio::test]
+async fn get_user_returns_the_bot() {
+    let e = setup().await;
+    let (s, _) = send(&e, "GET", "/api/v3/user", None).await;
+    assert_eq!(s, StatusCode::CREATED); // the fake answers every forwarded call with 201
+    let seen = e.seen.lock().unwrap();
+    assert_eq!(seen[0].0, "GET");
+    assert_eq!(seen[0].1, "/users/ferryman-dev%5Bbot%5D");
+}

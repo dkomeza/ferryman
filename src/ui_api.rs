@@ -35,6 +35,10 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/environments/{name}/keys/{id}", delete(revoke_key))
         .route("/identities", get(list_identities))
         .merge(ui_identities::routes())
+        .route(
+            "/identities/manifest",
+            axum::routing::post(crate::manifest::start),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,
