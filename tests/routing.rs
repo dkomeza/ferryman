@@ -90,7 +90,8 @@ async fn agent_routes_require_a_valid_key() {
         Some(&format!("token {}", k.plaintext)),
     )
     .await;
-    assert_eq!(s, StatusCode::NOT_IMPLEMENTED);
+    // Authenticated; GraphQL only takes POSTs.
+    assert_eq!(s, StatusCode::METHOD_NOT_ALLOWED);
     assert_eq!(body["ferryman"]["environment"], "bldc-dev");
 
     environments::set_frozen(&st.db, env, true).await.unwrap();
