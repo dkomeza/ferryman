@@ -12,6 +12,7 @@ pub mod git;
 pub mod github;
 pub mod identities;
 pub mod keys;
+pub mod manifest;
 pub mod net;
 pub mod policy;
 pub mod proxy;
