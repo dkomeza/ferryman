@@ -35,6 +35,8 @@ pub struct FileConfig {
     pub github_client_id: Option<String>,
     /// Prefer the `FERRYMAN_GITHUB_CLIENT_SECRET` env var.
     pub github_client_secret: Option<String>,
+    /// Upstream git smart-HTTP base. Only changed for tests.
+    pub github_url: String,
 }
 
 impl Default for FileConfig {
@@ -53,6 +55,7 @@ impl Default for FileConfig {
             github_web_url: "https://github.com".to_string(),
             github_client_id: None,
             github_client_secret: None,
+            github_url: crate::github::DEFAULT_GIT_URL.to_string(),
         }
     }
 }
@@ -73,6 +76,7 @@ pub struct Config {
     pub github_web_url: String,
     /// `(client_id, client_secret)` when dashboard login is configured.
     pub github_oauth: Option<(String, String)>,
+    pub github_url: String,
 }
 
 impl std::fmt::Debug for Config {
@@ -92,6 +96,7 @@ impl std::fmt::Debug for Config {
                 "github_oauth",
                 &self.github_oauth.as_ref().map(|(id, _)| (id, "<redacted>")),
             )
+            .field("github_url", &self.github_url)
             .finish()
     }
 }
@@ -158,6 +163,9 @@ impl FileConfig {
         if let Some(v) = get("FERRYMAN_GITHUB_CLIENT_SECRET") {
             self.github_client_secret = Some(v);
         }
+        if let Some(v) = get("FERRYMAN_GITHUB_URL") {
+            self.github_url = v;
+        }
         if let Some(v) = get("FERRYMAN_JSON_LOGS") {
             self.json_logs = matches!(v.as_str(), "1" | "true" | "yes");
         }
@@ -201,7 +209,8 @@ impl FileConfig {
             admin_github_ids: self.admin_github_ids,
             log_retention_days: self.log_retention_days,
             json_logs: self.json_logs,
-            github_api_url: self.github_api_url,
+            github_api_url: self.github_api_url.trim_end_matches('/').to_string(),
+            github_url: self.github_url.trim_end_matches('/').to_string(),
             github_web_url: self.github_web_url.trim_end_matches('/').to_string(),
             github_oauth,
         })

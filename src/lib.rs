@@ -11,6 +11,7 @@ pub mod environments;
 pub mod error;
 pub mod git;
 pub mod github;
+pub mod graphql;
 pub mod identities;
 pub mod keys;
 pub mod manifest;
