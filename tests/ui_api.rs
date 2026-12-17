@@ -477,3 +477,99 @@ async fn request_log_filters_and_pages() {
     let page2 = get(&format!("?limit=2&before={before}")).await;
     assert_eq!(page2[0]["id"].as_i64().unwrap(), before - 1);
 }
+
+#[tokio::test]
+async fn overview_stats() {
+    let (app, st) = setup().await;
+    req(
+        &app,
+        Method::POST,
+        "/environments",
+        Some(json!({"name": "dev"})),
+    )
+    .await;
+    req(
+        &app,
+        Method::POST,
+        "/environments",
+        Some(json!({"name": "rev"})),
+    )
+    .await;
+    let now = ferryman::db::now_ms();
+    // dev: 10 allowed with latency 10..=100, 2 denied; rev: 1 error and 1 push.
+    for i in 1..=10 {
+        sqlx::query("INSERT INTO request_log (ts, environment_id, kind, method, path, status, decision, latency_ms) VALUES (?, 1, 'rest', 'GET', '/x', 200, 'allow', ?)")
+            .bind(now - i).bind(i * 10).execute(&st.db).await.unwrap();
+    }
+    for rule in ["never.merge", "never.merge"] {
+        sqlx::query("INSERT INTO request_log (ts, environment_id, kind, method, path, status, decision, rule, latency_ms) VALUES (?, 1, 'rest', 'PUT', '/m', 403, 'deny', ?, 1)")
+            .bind(now).bind(rule).execute(&st.db).await.unwrap();
+    }
+    sqlx::query("INSERT INTO request_log (ts, environment_id, kind, method, path, status, decision, latency_ms) VALUES (?, 2, 'rest', 'GET', '/e', 502, 'error', 1)")
+        .bind(now).execute(&st.db).await.unwrap();
+    sqlx::query("INSERT INTO request_log (ts, environment_id, kind, method, path, status, decision, latency_ms, pushed_refs) VALUES (?, 2, 'git', 'POST', '/o/r.git/git-receive-pack', 200, 'allow', 500, '[\"refs/heads/claude/x\"]')")
+        .bind(now).execute(&st.db).await.unwrap();
+    // An old rollup, only visible past the raw-log window.
+    sqlx::query("INSERT INTO daily_stats (day, environment_id, kind, requests, denied) VALUES ('2026-06-01', 1, 'rest', 40, 4)")
+        .execute(&st.db).await.unwrap();
+
+    let (s, b) = req(&app, Method::GET, "/stats?days=7", None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["from_rollups"], false);
+    let total: i64 = b["daily"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["requests"].as_i64().unwrap())
+        .sum();
+    assert_eq!(total, 14);
+    assert_eq!(
+        b["by_environment"][0],
+        json!({"environment": "dev", "requests": 12, "denied": 2})
+    );
+    assert_eq!(
+        b["top_denied"],
+        json!([{"rule": "never.merge", "count": 2}])
+    );
+    // 11 allowed latencies: 10..=100 and 500. Nearest rank p50 = 6th = 60, p95 = 11th = 500.
+    assert_eq!(
+        (b["latency_p50"].as_i64(), b["latency_p95"].as_i64()),
+        (Some(60), Some(500))
+    );
+
+    let (_, b) = req(&app, Method::GET, "/stats?days=7&environment=rev", None).await;
+    let day = &b["daily"][0];
+    assert_eq!(
+        (
+            day["requests"].as_i64(),
+            day["errors"].as_i64(),
+            day["pushes"].as_i64()
+        ),
+        (Some(2), Some(1), Some(1))
+    );
+
+    // A day before the 7-day range (whole UTC days ending today) counts nowhere.
+    let today = now.div_euclid(86_400_000) * 86_400_000;
+    sqlx::query("INSERT INTO request_log (ts, environment_id, kind, method, path, status, decision, latency_ms) VALUES (?, 1, 'rest', 'GET', '/old', 200, 'allow', 1)")
+        .bind(today - 7 * 86_400_000 + 1).execute(&st.db).await.unwrap();
+    let (_, b) = req(&app, Method::GET, "/stats?days=7&environment=dev", None).await;
+    assert_eq!(b["by_environment"][0]["requests"], 12);
+
+    // Past retention: old rollups plus recent raw rows, even before the rollup job has run.
+    let (_, b) = req(&app, Method::GET, "/stats?days=3650", None).await;
+    assert_eq!(b["from_rollups"], true);
+    assert_eq!(b["daily"][0]["day"], "2026-06-01");
+    let total: i64 = b["daily"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["requests"].as_i64().unwrap())
+        .sum();
+    assert_eq!(total, 40 + 15);
+    assert_eq!(
+        req(&app, Method::GET, "/stats?environment=nope", None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}
