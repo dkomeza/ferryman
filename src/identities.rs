@@ -43,6 +43,31 @@ pub async fn create(pool: &SqlitePool, mk: &MasterKey, new: NewIdentity<'_>) -> 
     Ok(r.last_insert_rowid())
 }
 
+/// Store the App's OAuth client credentials (used for dashboard login). The secret is
+/// encrypted like the private key.
+pub async fn set_oauth(
+    pool: &SqlitePool,
+    mk: &MasterKey,
+    id: i64,
+    client_id: &str,
+    client_secret: &str,
+) -> Result<()> {
+    let enc = mk.encrypt(
+        client_secret.as_bytes(),
+        format!("identities.client_secret:{id}").as_bytes(),
+    );
+    sqlx::query(
+        "UPDATE identities SET client_id = ?, client_secret_enc = ?, updated_at = unixepoch()
+         WHERE id = ?",
+    )
+    .bind(client_id)
+    .bind(enc)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 pub async fn list(pool: &SqlitePool) -> Result<Vec<Identity>> {
     Ok(sqlx::query_as(
         "SELECT id, app_id, slug, name, private_key_enc IS NOT NULL AS private_key_set

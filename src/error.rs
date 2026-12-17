@@ -61,13 +61,15 @@ impl Deny {
 
 impl IntoResponse for Deny {
     fn into_response(self) -> Response {
-        (self.status, Json(self.body())).into_response()
+        let mut res = (self.status, Json(self.body())).into_response();
+        crate::audit::annotate(&mut res, |m| m.rule = Some(self.rule.to_string()));
+        res
     }
 }
 
 /// `401` as GitHub sends it, so `gh` reports a credentials problem.
 pub fn unauthorized(message: &'static str) -> Response {
-    (
+    let mut res = (
         StatusCode::UNAUTHORIZED,
         [("www-authenticate", "Bearer realm=\"ferryman\"")],
         Json(json!({
@@ -75,7 +77,9 @@ pub fn unauthorized(message: &'static str) -> Response {
             "ferryman": { "rule": "auth.key" },
         })),
     )
-        .into_response()
+        .into_response();
+    crate::audit::annotate(&mut res, |m| m.rule = Some("auth.key".into()));
+    res
 }
 
 #[cfg(test)]
