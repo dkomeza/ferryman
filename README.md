@@ -4,7 +4,7 @@ Self-hosted GitHub & git gateway that lets AI agents act on GitHub as a GitHub A
 
 ## Status
 
-v0.1.0 implements every slice in DESIGN.md: the REST proxy with its rules engine, git push and fetch with push rules, GraphQL, GitHub App identities, and the dashboard. See the [releases](https://github.com/dkomeza/ferryman/releases) for binaries and the Docker image.
+v0.1.0 implemented every slice in DESIGN.md: the REST proxy with its rules engine, git push and fetch with push rules, GraphQL, GitHub App identities, and the dashboard. See the [releases](https://github.com/dkomeza/ferryman/releases) for binaries and the Docker image.
 
 ## Running
 
@@ -57,6 +57,34 @@ docker run --rm ghcr.io/dkomeza/ferryman gen-master-key       # once; store it a
 docker compose up -d
 docker compose exec ferryman /ferryman env create bldc-dev    # CLI works inside the container
 ```
+
+## Updating
+
+Every release is a new binary or image. Your data lives in one SQLite file (`ferryman.db`, `/data/ferryman.db` in Docker), and the App private keys in it are encrypted with `FERRYMAN_MASTER_KEY`, so keep the same master key, config and database path across updates.
+
+1. Read the release notes on the [releases](https://github.com/dkomeza/ferryman/releases) page.
+2. Back up the database. `backup` uses `VACUUM INTO`, so it is safe while Ferryman is running:
+
+   ```sh
+   ferryman backup /backups/ferryman-$(date +%F).db
+   # Docker: write into the volume, then copy it out
+   docker compose exec ferryman /ferryman backup /data/backup-$(date +%F).db
+   ```
+
+3. Swap in the new version and restart.
+
+   Docker (the image is tagged `latest`, `0.1` and `0.1.1` style versions; pin a version in production):
+
+   ```sh
+   docker compose pull
+   docker compose up -d
+   ```
+
+   Binary: download the new `ferryman-<arch>-unknown-linux-musl` and `SHA256SUMS` from the release, check it with `sha256sum -c --ignore-missing SHA256SUMS`, replace the old file, and restart the service (for example `systemctl restart ferryman`).
+
+4. Check it: `ferryman --version`, and `/healthz` on both hosts.
+
+Database migrations run on their own when `ferryman serve` starts, before it accepts requests. They only move forward: once a newer version has migrated the database, an older binary will refuse to start on it. To roll back, stop Ferryman, put the backup from step 2 back in place of `ferryman.db` and start the older version. Requests and changes made since the backup are lost.
 
 ## Developing
 

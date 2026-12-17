@@ -1,6 +1,6 @@
 [package]
 name = "ferryman"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "GitHub & git gateway that lets AI agents act as a GitHub App bot"
 license = "UNLICENSED"
