@@ -48,6 +48,12 @@ pub struct Account {
     pub kind: String,
 }
 
+/// `GET /app`: the App's own record. Only the owner is used, to link to its settings page.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AppInfo {
+    pub owner: Account,
+}
+
 #[derive(Serialize)]
 struct Claims {
     iat: i64,
@@ -119,6 +125,11 @@ impl AppClient {
             }
         }
         Ok(all)
+    }
+
+    pub async fn info(&self) -> Result<AppInfo> {
+        let res = self.request(reqwest::Method::GET, "/app")?.send().await?;
+        Ok(check(res).await?.json().await?)
     }
 
     pub async fn create_token(

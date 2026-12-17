@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#0f766e"/>
+  <circle cx="380" cy="132" r="44" fill="#fbbf24"/>
+  <!-- cabin and funnel -->
+  <rect x="226" y="150" width="34" height="64" rx="6" fill="#ffffff"/>
+  <rect x="226" y="150" width="34" height="14" fill="#f97316"/>
+  <rect x="168" y="200" width="168" height="66" rx="10" fill="#ffffff"/>
+  <rect x="186" y="218" width="26" height="22" rx="4" fill="#0f766e"/>
+  <rect x="226" y="218" width="26" height="22" rx="4" fill="#0f766e"/>
+  <rect x="266" y="218" width="26" height="22" rx="4" fill="#0f766e"/>
+  <rect x="306" y="218" width="18" height="22" rx="4" fill="#0f766e"/>
+  <!-- hull -->
+  <path d="M96 266 H416 L384 336 H132 Z" fill="#ffffff"/>
+  <rect x="120" y="290" width="276" height="10" fill="#f97316"/>
+  <!-- waves -->
+  <path d="M40 360 q36 -24 72 0 t72 0 t72 0 t72 0 t72 0 t72 0" fill="none" stroke="#5eead4" stroke-width="16" stroke-linecap="round"/>
+  <path d="M76 408 q36 -24 72 0 t72 0 t72 0 t72 0 t72 0" fill="none" stroke="#99f6e4" stroke-width="16" stroke-linecap="round" opacity="0.8"/>
+</svg>

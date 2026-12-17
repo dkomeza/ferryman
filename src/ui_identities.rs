@@ -6,7 +6,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
-    routing::post,
+    routing::{get, post},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,6 +21,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/identities", post(upload))
         .route("/identities/{id}/sync", post(sync))
+        .route("/identities/{id}/github-settings", get(github_settings))
 }
 
 fn invalid(e: impl std::fmt::Display) -> ApiError {
@@ -95,4 +96,51 @@ async fn sync(State(st): State<AppState>, Path(id): Path<i64>) -> Result<Json<Va
         .await
         .map_err(|e| invalid(format!("sync failed: {e}")))?;
     Ok(Json(json!({ "installations": n })))
+}
+
+/// Where the App's settings live on GitHub, for changing its profile picture. GitHub has no
+/// API for an App's logo, so the dashboard prepares the image and sends the admin there.
+async fn github_settings(
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>, ApiError> {
+    let slug: Option<String> = sqlx::query_scalar("SELECT slug FROM identities WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&st.db)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let slug = slug.ok_or(ApiError::NotFound("no identity with that id"))?;
+    let info = st
+        .tokens
+        .app_info(id)
+        .await
+        .map_err(|e| invalid(format!("couldn't look up the App on GitHub: {e}")))?;
+    Ok(Json(json!({
+        "url": settings_url(&st.cfg.github_web_url, &slug, &info.owner.login, &info.owner.kind),
+    })))
+}
+
+fn settings_url(web: &str, slug: &str, owner: &str, owner_type: &str) -> String {
+    if owner_type == "Organization" {
+        format!("{web}/organizations/{owner}/settings/apps/{slug}")
+    } else {
+        format!("{web}/settings/apps/{slug}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::settings_url;
+
+    #[test]
+    fn settings_url_by_owner_type() {
+        assert_eq!(
+            settings_url("https://github.com", "ferryman-dev", "dkomeza", "User"),
+            "https://github.com/settings/apps/ferryman-dev"
+        );
+        assert_eq!(
+            settings_url("https://ghe.example", "fm", "CycleIQ", "Organization"),
+            "https://ghe.example/organizations/CycleIQ/settings/apps/fm"
+        );
+    }
 }

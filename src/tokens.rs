@@ -69,6 +69,11 @@ impl TokenBroker {
         Ok(app)
     }
 
+    /// The App's own record from GitHub (`GET /app`).
+    pub async fn app_info(&self, identity_id: i64) -> Result<crate::github::app::AppInfo> {
+        self.app(identity_id).await?.info().await
+    }
+
     /// Forget a cached App client, e.g. after its key was replaced.
     pub fn forget_identity(&self, identity_id: i64) {
         self.apps.lock().unwrap().remove(&identity_id);
