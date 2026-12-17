@@ -233,7 +233,7 @@ pub async fn receive_pack<U: Upstream, S: PackScanner>(
     }
     drop(tx);
     match task.await {
-        Ok(Ok(resp)) => resp,
+        Ok(Ok(resp)) => log_refs(&cmds, resp),
         Ok(Err(e)) => bad_gateway(e),
         Err(e) => bad_gateway(anyhow::anyhow!(e)),
     }
@@ -302,11 +302,21 @@ fn whole_push_denial(cmds: &Commands, rule: &'static str, message: String) -> Ve
 }
 
 fn rejection(cmds: &Commands, denials: &[Denial]) -> Response {
-    (
+    let mut res = (
         [(header::CONTENT_TYPE, report::CONTENT_TYPE)],
         report::rejection(cmds, denials),
     )
-        .into_response()
+        .into_response();
+    let rule = denials.first().map(|d| d.rule.to_string());
+    crate::audit::annotate(&mut res, |m| m.rule = rule);
+    log_refs(cmds, res)
+}
+
+/// Records the refs a push tried to update in the request log.
+fn log_refs(cmds: &Commands, mut res: Response) -> Response {
+    let refs = cmds.updates.iter().map(|u| u.name.clone()).collect();
+    crate::audit::annotate(&mut res, |m| m.pushed_refs = Some(refs));
+    res
 }
 
 fn plain(status: StatusCode, msg: &str) -> Response {
