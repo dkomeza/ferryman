@@ -264,6 +264,23 @@ async fn multi_installation_environments_route_by_node_id() {
             .unwrap();
     assert_eq!(cached, 22);
 
+    // The request log names the mutation (written off the request path).
+    let mut logged = None;
+    for _ in 0..50 {
+        logged = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT operation FROM request_log WHERE status = 200 ORDER BY id LIMIT 1",
+        )
+        .fetch_optional(&e.db)
+        .await
+        .unwrap()
+        .flatten();
+        if logged.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(logged.as_deref(), Some("addComment"));
+
     // owner/name arguments route without a lookup.
     let (s, _) = send(
         &e,

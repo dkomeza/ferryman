@@ -148,7 +148,33 @@ async fn run(
         gateway_base: &format!("https://{}/api/v3", st.cfg.agent_host),
     };
     let bytes = Bytes::from(serde_json::to_vec(&out).expect("JSON values serialize"));
-    Ok(proxy::forward(&up, Method::POST, "/graphql", headers, bytes, &token).await)
+    let mut res = proxy::forward(&up, Method::POST, "/graphql", headers, bytes, &token).await;
+    let operation = if allowed.mutations.is_empty() {
+        req.operation_name.clone().unwrap_or_else(|| "query".into())
+    } else {
+        allowed.mutations.join(",")
+    };
+    let repo = repo_named(&allowed.parsed.arguments);
+    crate::audit::annotate(&mut res, |m| {
+        m.operation = Some(operation);
+        m.repo = repo;
+    });
+    Ok(res)
+}
+
+/// `owner/name` when the request names exactly one repository that way, for the log.
+fn repo_named(arguments: &[serde_json::Map<String, Value>]) -> Option<String> {
+    let mut named = arguments.iter().filter_map(|a| {
+        Some(format!(
+            "{}/{}",
+            a.get("owner")?.as_str()?,
+            a.get("name")?.as_str()?
+        ))
+    });
+    let first = named.next()?;
+    named
+        .all(|r| r.eq_ignore_ascii_case(&first))
+        .then_some(first)
 }
 
 /// [`Lookup`] backed by the database, the token broker and GitHub.
