@@ -9,14 +9,14 @@ use axum::{
     http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::SqlitePool;
 use subtle::ConstantTimeEq;
 
-use crate::{auth, db, environments, keys, server::AppState};
+use crate::{auth, db, environments, keys, policy_edit::PolicyUpdate, server::AppState};
 
 pub const CSRF_HEADER: &str = "x-ferryman-csrf";
 
@@ -28,6 +28,7 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/environments/{name}",
             get(get_env).patch(patch_env).delete(delete_env),
         )
+        .route("/environments/{name}/policy", put(put_policy))
         .route("/environments/{name}/keys", get(list_keys).post(create_key))
         .route("/environments/{name}/keys/{id}", delete(revoke_key))
         .route("/identities", get(list_identities))
@@ -236,6 +237,25 @@ async fn delete_env(
     let env = env_or_404(&st.db, &name).await?;
     environments::delete(&st.db, env.id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn put_policy(
+    State(st): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<PolicyUpdate>,
+) -> ApiResult<environments::Detail> {
+    let env = env_or_404(&st.db, &name).await?;
+    let update = body
+        .validate()
+        .map_err(|e| ApiError::Invalid(e.to_string()))?;
+    update.save(&st.db, env.id).await.map_err(|e| {
+        if e.downcast_ref::<sqlx::Error>().is_some() {
+            ApiError::Internal(e)
+        } else {
+            ApiError::Invalid(e.to_string())
+        }
+    })?;
+    Ok(Json(env_or_404(&st.db, &name).await?))
 }
 
 // ---------------------------------------------------------------------------

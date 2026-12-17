@@ -52,7 +52,8 @@ export interface Environment {
 	identity_id: number | null;
 	preset: string;
 	capabilities: Record<string, boolean>;
-	git_rules: { branches: string[]; force_push: boolean; delete: boolean; tags: boolean; workflows: boolean };
+	git_rules: GitRules;
+	extra_rules: ExtraRule[];
 	max_body: number;
 	max_push: number;
 	route_reads: boolean;
@@ -60,6 +61,33 @@ export interface Environment {
 	created_at: number;
 	updated_at: number;
 	repos: string[];
+}
+
+export interface GitRules {
+	branches: string[];
+	force_push: boolean;
+	delete: boolean;
+	tags: boolean;
+	workflows: boolean;
+}
+
+export interface ExtraRule {
+	effect: 'allow' | 'deny';
+	kind: 'rest' | 'graphql';
+	method: string | null;
+	pattern: string;
+}
+
+export interface PolicyUpdate {
+	identity_id: number | null;
+	preset: string;
+	capabilities: Record<string, boolean>;
+	repos: string[];
+	git_rules: GitRules;
+	extra_rules: ExtraRule[];
+	max_body: number;
+	max_push: number;
+	route_reads: boolean;
 }
 
 export interface Key {
@@ -116,6 +144,8 @@ export const api = {
 		call<Environment>('POST', '/environments', { name, description }),
 	updateEnvironment: (name: string, patch: { description?: string; frozen?: boolean }) =>
 		call<Environment>('PATCH', env(name), patch),
+	updatePolicy: (name: string, policy: PolicyUpdate) =>
+		call<Environment>('PUT', `${env(name)}/policy`, policy),
 	deleteEnvironment: (name: string) => call<void>('DELETE', env(name)),
 	keys: (name: string, f?: typeof fetch) => call<Key[]>('GET', `${env(name)}/keys`, undefined, f),
 	createKey: (name: string, label: string, expires_in_days: number | null) =>

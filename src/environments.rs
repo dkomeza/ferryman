@@ -142,6 +142,8 @@ pub struct Detail {
     pub updated_at: i64,
     #[sqlx(skip)]
     pub repos: Vec<String>,
+    #[sqlx(skip)]
+    pub extra_rules: Vec<crate::policy::ExtraRule>,
 }
 
 pub async fn get(pool: &SqlitePool, name: &str) -> Result<Option<Detail>> {
@@ -156,12 +158,14 @@ pub async fn get(pool: &SqlitePool, name: &str) -> Result<Option<Detail>> {
     else {
         return Ok(None);
     };
-    d.repos = sqlx::query_scalar(
-        "SELECT pattern FROM env_repos WHERE environment_id = ? ORDER BY pattern",
-    )
-    .bind(d.id)
-    .fetch_all(pool)
-    .await?;
+    d.repos =
+        sqlx::query_scalar("SELECT pattern FROM env_repos WHERE environment_id = ? ORDER BY id")
+            .bind(d.id)
+            .fetch_all(pool)
+            .await?;
+    if let Some(p) = load_policy(pool, d.id).await? {
+        d.extra_rules = p.extra_rules;
+    }
     Ok(Some(d))
 }
 
