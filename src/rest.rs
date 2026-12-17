@@ -83,46 +83,14 @@ async fn run(
         None => first_owner(&policy)
             .ok_or_else(|| policy.deny("repos.empty", "this environment has no repositories"))?,
     };
-    let identity_id: Option<i64> =
-        sqlx::query_scalar("SELECT identity_id FROM environments WHERE id = ?")
-            .bind(caller.environment_id)
-            .fetch_one(&st.db)
-            .await
-            .map_err(|e| internal("loading identity", e.into()))?;
-    let identity_id = identity_id.ok_or_else(|| {
-        policy
-            .deny(
-                "identity.unset",
-                "this environment has no GitHub App identity",
-            )
-            .status(StatusCode::SERVICE_UNAVAILABLE)
-    })?;
-    let installation = st
-        .tokens
-        .installation_for(identity_id, &owner)
-        .await
-        .map_err(|e| internal("looking up installation", e))?
-        .ok_or_else(|| {
-            policy.deny(
-                "installation.missing",
-                format!("the GitHub App is not installed on {owner}"),
-            )
-        })?;
-    let token_req = TokenRequest {
-        repositories: repositories_for(&policy, &owner),
-        // An extra allow rule can open a known endpoint whose capability toggle is off; the
-        // token then needs that capability's permissions too. (Unknown endpoints opened by an
-        // extra rule only get the environment's own permissions.)
-        permissions: match allowed.capability {
-            Some(cap) => policy.capabilities.with(&[cap]).token_permissions(),
-            None => policy.capabilities.token_permissions(),
-        },
+    // An extra allow rule can open a known endpoint whose capability toggle is off; the
+    // token then needs that capability's permissions too. (Unknown endpoints opened by an
+    // extra rule only get the environment's own permissions.)
+    let permissions = match allowed.capability {
+        Some(cap) => policy.capabilities.with(&[cap]).token_permissions(),
+        None => policy.capabilities.token_permissions(),
     };
-    let token = st
-        .tokens
-        .token(caller.environment_id, identity_id, installation, &token_req)
-        .await
-        .map_err(|e| internal("minting token", e))?;
+    let token = installation_token(st, caller, &policy, &owner, permissions).await?;
 
     let up = Upstream {
         http: &st.http,
@@ -148,11 +116,14 @@ async fn run(
     // `GET /user` with an installation token is a 403 on GitHub. Answer with the bot's own
     // user object instead, so `gh auth status` and friends show who the agent acts as.
     if method == Method::GET && policy::endpoints::normalize(path).as_deref() == Some("/user") {
-        let slug: String = sqlx::query_scalar("SELECT slug FROM identities WHERE id = ?")
-            .bind(identity_id)
-            .fetch_one(&st.db)
-            .await
-            .map_err(|e| internal("loading identity", e.into()))?;
+        let slug: String = sqlx::query_scalar(
+            "SELECT i.slug FROM identities i JOIN environments e ON e.identity_id = i.id \
+             WHERE e.id = ?",
+        )
+        .bind(caller.environment_id)
+        .fetch_one(&st.db)
+        .await
+        .map_err(|e| internal("loading identity", e.into()))?;
         let bot = format!("/users/{slug}%5Bbot%5D");
         return Ok(proxy::forward(&up, method, &bot, headers, body, &token).await);
     }
@@ -169,6 +140,56 @@ async fn run(
         path_and_query.to_string()
     };
     Ok(proxy::forward(&up, method, &path_and_query, headers, body, &token).await)
+}
+
+/// An installation token for `owner`, narrowed to the environment's repos on that owner
+/// and to `permissions`.
+pub(crate) async fn installation_token(
+    st: &AppState,
+    caller: &Caller,
+    policy: &Policy,
+    owner: &str,
+    permissions: std::collections::BTreeMap<String, String>,
+) -> Result<String, Deny> {
+    let internal = |what: &str, e: anyhow::Error| {
+        tracing::error!(error = %e, environment = %caller.environment, "{what}");
+        Deny::new("internal", format!("{what} failed"))
+            .status(StatusCode::INTERNAL_SERVER_ERROR)
+            .env(&caller.environment)
+    };
+    let identity_id: Option<i64> =
+        sqlx::query_scalar("SELECT identity_id FROM environments WHERE id = ?")
+            .bind(caller.environment_id)
+            .fetch_one(&st.db)
+            .await
+            .map_err(|e| internal("loading identity", e.into()))?;
+    let identity_id = identity_id.ok_or_else(|| {
+        policy
+            .deny(
+                "identity.unset",
+                "this environment has no GitHub App identity",
+            )
+            .status(StatusCode::SERVICE_UNAVAILABLE)
+    })?;
+    let installation = st
+        .tokens
+        .installation_for(identity_id, owner)
+        .await
+        .map_err(|e| internal("looking up installation", e))?
+        .ok_or_else(|| {
+            policy.deny(
+                "installation.missing",
+                format!("the GitHub App is not installed on {owner}"),
+            )
+        })?;
+    let req = TokenRequest {
+        repositories: repositories_for(policy, owner),
+        permissions,
+    };
+    st.tokens
+        .token(caller.environment_id, identity_id, installation, &req)
+        .await
+        .map_err(|e| internal("minting token", e))
 }
 
 fn first_owner(policy: &Policy) -> Option<String> {
@@ -196,7 +217,7 @@ pub(crate) fn repositories_for(policy: &Policy, owner: &str) -> Option<Vec<Strin
     Some(names)
 }
 
-async fn default_branch(
+pub(crate) async fn default_branch(
     up: &Upstream<'_>,
     owner: &str,
     repo: &str,
