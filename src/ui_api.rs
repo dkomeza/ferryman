@@ -38,6 +38,10 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(ui_identities::routes())
         .merge(ui_log::routes())
         .merge(ui_stats::routes())
+        .route(
+            "/identities/manifest",
+            axum::routing::post(crate::manifest::start),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_session,
