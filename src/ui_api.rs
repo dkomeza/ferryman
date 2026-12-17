@@ -16,7 +16,9 @@ use serde_json::json;
 use sqlx::SqlitePool;
 use subtle::ConstantTimeEq;
 
-use crate::{auth, db, environments, keys, policy_edit::PolicyUpdate, server::AppState};
+use crate::{
+    auth, db, environments, keys, policy_edit::PolicyUpdate, server::AppState, ui_identities,
+};
 
 pub const CSRF_HEADER: &str = "x-ferryman-csrf";
 
@@ -32,6 +34,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/environments/{name}/keys", get(list_keys).post(create_key))
         .route("/environments/{name}/keys/{id}", delete(revoke_key))
         .route("/identities", get(list_identities))
+        .merge(ui_identities::routes())
         .route(
             "/identities/manifest",
             axum::routing::post(crate::manifest::start),
