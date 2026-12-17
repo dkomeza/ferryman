@@ -584,3 +584,51 @@ async fn settings_name_the_hosts() {
         json!({"agent_host": "gh.example.com", "dashboard_host": "ferryman.example.com"})
     );
 }
+
+#[tokio::test]
+async fn rate_limits_per_installation() {
+    let (app, st) = setup().await;
+    let (s, b) = req(&app, Method::GET, "/rate-limits", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b, json!([]));
+
+    sqlx::query("INSERT INTO identities (id, app_id, slug, name) VALUES (1, 9, 'bot', 'author')")
+        .execute(&st.db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO installations (identity_id, installation_id, account_login, account_type) VALUES (1, 11, 'dkomeza', 'User'), (1, 12, 'CycleIQ', 'Organization')")
+        .execute(&st.db)
+        .await
+        .unwrap();
+    let mut h = axum::http::HeaderMap::new();
+    for (k, v) in [
+        ("x-ratelimit-limit", "5000"),
+        ("x-ratelimit-remaining", "4000"),
+        ("x-ratelimit-used", "1000"),
+        ("x-ratelimit-reset", "4102444800"),
+        ("x-ratelimit-resource", "graphql"),
+    ] {
+        h.insert(k, v.parse().unwrap());
+    }
+    st.rate_limits.observe(11, &h);
+
+    let (s, b) = req(&app, Method::GET, "/rate-limits", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b[0]["account_login"], "CycleIQ");
+    assert_eq!(b[0]["resources"], json!([]));
+    assert_eq!(b[1]["account_login"], "dkomeza");
+    assert_eq!(b[1]["identity"], "author");
+    let r = &b[1]["resources"][0];
+    assert_eq!(
+        (&r["resource"], &r["limit"], &r["remaining"], &r["reset"]),
+        (
+            &json!("graphql"),
+            &json!(5000),
+            &json!(4000),
+            &json!(4102444800i64)
+        )
+    );
+
+    let (s, _) = req_full(&app, Method::GET, "/rate-limits", None, false, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+}

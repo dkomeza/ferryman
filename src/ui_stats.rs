@@ -18,7 +18,9 @@ use crate::{db::now_ms, server::AppState, ui_api::ApiError};
 const DAY_MS: i64 = 86_400_000;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/stats", get(stats))
+    Router::new()
+        .route("/stats", get(stats))
+        .route("/rate-limits", get(rate_limits))
 }
 
 #[derive(Deserialize)]
@@ -227,4 +229,49 @@ async fn percentile(
     .bind(offset)
     .fetch_optional(db)
     .await
+}
+
+#[derive(sqlx::FromRow)]
+struct InstallationRow {
+    installation_id: i64,
+    account_login: String,
+    identity: String,
+    suspended: bool,
+}
+
+#[derive(Serialize)]
+pub struct InstallationLimits {
+    identity: String,
+    installation_id: i64,
+    account_login: String,
+    suspended: bool,
+    /// One entry per GitHub resource seen since Ferryman started (`core`, `graphql`, ...).
+    /// Empty until a proxied request has run as this installation.
+    resources: Vec<crate::ratelimit::Snapshot>,
+}
+
+/// `GET /ui-api/rate-limits`: the latest GitHub rate limit of every known installation.
+async fn rate_limits(
+    State(st): State<AppState>,
+) -> Result<Json<Vec<InstallationLimits>>, ApiError> {
+    let rows: Vec<InstallationRow> = sqlx::query_as(
+        "SELECT n.installation_id, n.account_login, i.name AS identity, n.suspended
+         FROM installations n JOIN identities i ON i.id = n.identity_id
+         ORDER BY i.name, n.account_login",
+    )
+    .fetch_all(&st.db)
+    .await
+    .map_err(anyhow::Error::from)?;
+    let now_s = now_ms() / 1000;
+    Ok(Json(
+        rows.into_iter()
+            .map(|r| InstallationLimits {
+                resources: st.rate_limits.for_installation(r.installation_id, now_s),
+                identity: r.identity,
+                installation_id: r.installation_id,
+                account_login: r.account_login,
+                suspended: r.suspended,
+            })
+            .collect(),
+    ))
 }
