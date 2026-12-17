@@ -31,6 +31,10 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/environments/{name}/keys", get(list_keys).post(create_key))
         .route("/environments/{name}/keys/{id}", delete(revoke_key))
         .route("/identities", get(list_identities))
+        .route(
+            "/identities/manifest",
+            axum::routing::post(crate::manifest::start),
+        )
         .fallback(|| async { ApiError::NotFound("no such endpoint") })
         .route_layer(middleware::from_fn(require_csrf_header))
         .with_state(state)

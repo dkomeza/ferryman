@@ -38,6 +38,23 @@ ferryman backup /backups/ferryman-$(date +%F).db
 
 Keys look like `fm_<8 hex prefix>_<64 hex>`. Agents send them as `Authorization: Bearer <key>` or `Authorization: token <key>` (what `gh` sends with `GH_ENTERPRISE_TOKEN`). Only a SHA-256 hash is stored.
 
+## Releases and Docker
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds the dashboard, then static
+`x86_64` and `aarch64` musl binaries with the dashboard embedded (cross-compiled with
+`cargo zigbuild`). Those are attached to a GitHub release with `SHA256SUMS`, and a
+multi-arch `scratch` image (~16 MB) is pushed to `ghcr.io/dkomeza/ferryman`.
+
+The image runs as an unprivileged user, keeps its database in the `/data` volume and
+listens on port 8080. See [docker-compose.example.yml](docker-compose.example.yml) for a
+setup next to Pangolin:
+
+```sh
+docker run --rm ghcr.io/dkomeza/ferryman gen-master-key       # once; store it as a secret
+docker compose up -d
+docker compose exec ferryman /ferryman env create bldc-dev    # CLI works inside the container
+```
+
 ## Developing
 
 ```sh
