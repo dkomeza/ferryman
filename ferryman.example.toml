@@ -16,6 +16,10 @@ trusted_proxies = ["172.18.0.2"]
 # GitHub user IDs allowed into the dashboard.
 admin_github_ids = [106035813]
 
+# Dashboard login: an OAuth App (or a GitHub App's OAuth client) whose callback URL is
+# https://<dashboard_host>/auth/callback. Set the secret as FERRYMAN_GITHUB_CLIENT_SECRET.
+# github_client_id = "Iv23li..."
+
 # Days of raw request log to keep. Daily rollups are kept forever.
 log_retention_days = 90
 

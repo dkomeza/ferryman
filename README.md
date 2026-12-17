@@ -38,6 +38,18 @@ ferryman backup /backups/ferryman-$(date +%F).db
 
 Keys look like `fm_<8 hex prefix>_<64 hex>`. Agents send them as `Authorization: Bearer <key>` or `Authorization: token <key>` (what `gh` sends with `GH_ENTERPRISE_TOKEN`). Only a SHA-256 hash is stored.
 
+## Dashboard login
+
+The dashboard host signs you in with GitHub. Create an OAuth App (GitHub → Settings → Developer settings → OAuth Apps) with the callback URL `https://<dashboard_host>/auth/callback`, then set:
+
+```sh
+export FERRYMAN_GITHUB_CLIENT_ID=Ov23li...
+export FERRYMAN_GITHUB_CLIENT_SECRET=...           # keep it out of the config file
+export FERRYMAN_ADMIN_GITHUB_IDS=106035813         # numeric GitHub user IDs allowed in
+```
+
+Only IDs in `admin_github_ids` get a session (7 days, `HttpOnly`/`Secure`/`SameSite=Strict` cookie). Removing an ID from the list cuts off its sessions on the next request. Keep Pangolin SSO on the dashboard host as a second layer.
+
 ## Releases and Docker
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds the dashboard, then static
@@ -75,4 +87,4 @@ npm --prefix web run build      # writes web/build
 cargo build --release           # embeds it
 ```
 
-Without `web/build`, `cargo build` still works and the dashboard host shows a placeholder page. While working on the UI, run `ferryman serve` on `127.0.0.1:8080` and `npm --prefix web run dev`; Vite proxies `/ui-api` to it (override with `FERRYMAN_URL`) with `Host` set to `FERRYMAN_DASHBOARD_HOST` (default `localhost`, so start Ferryman with that dashboard host or export the same variable for both). Run `npm --prefix web run check` before pushing.
+Without `web/build`, `cargo build` still works and the dashboard host shows a placeholder page. While working on the UI, run `ferryman serve` on `127.0.0.1:8080` and `npm --prefix web run dev`; Vite proxies `/ui-api` and `/auth` to it (override with `FERRYMAN_URL`) with `Host` set to `FERRYMAN_DASHBOARD_HOST` (default `localhost`, so start Ferryman with that dashboard host or export the same variable for both). To sign in through Vite, export `FERRYMAN_DASHBOARD_HOST=localhost:5173` for both and use `http://localhost:5173/auth/callback` as the OAuth App's callback URL, so GitHub sends you back to Vite. Run `npm --prefix web run check` before pushing.

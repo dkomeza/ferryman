@@ -10,6 +10,7 @@ use axum::{
     routing::post,
 };
 use ferryman::{
+    auth,
     config::FileConfig,
     crypto::MasterKey,
     db, identities,
@@ -22,7 +23,14 @@ use tower::ServiceExt;
 const PEM: &str = include_str!("fixtures/test-app-key.pem");
 const DASH: &str = "ferryman.example.com";
 
-async fn setup() -> (Router, AppState) {
+/// The dashboard app with a signed-in session.
+struct Dash {
+    app: Router,
+    cookie: String,
+    csrf: String,
+}
+
+async fn setup() -> (Dash, AppState) {
     let gh = Router::new().route(
         "/app-manifests/{code}/conversions",
         post(|Path(code): Path<String>| async move {
@@ -45,22 +53,35 @@ async fn setup() -> (Router, AppState) {
         dashboard_host: DASH.into(),
         master_key: Some(MasterKey::generate_base64()),
         github_api_url: url,
+        admin_github_ids: vec![42],
         ..Default::default()
     }
     .validate()
     .unwrap();
     let st = AppState::new(Arc::new(cfg), db::connect_memory().await.unwrap());
-    (app(st.clone()), st)
+    let cookie = auth::start_session(&st.db, 42, "dawid").await.unwrap();
+    let csrf = sqlx::query_scalar("SELECT csrf_token FROM sessions")
+        .fetch_one(&st.db)
+        .await
+        .unwrap();
+    let dash = Dash {
+        app: app(st.clone()),
+        cookie: format!("{}={cookie}", auth::SESSION_COOKIE),
+        csrf,
+    };
+    (dash, st)
 }
 
-async fn start(app: &Router, csrf: bool, body: Value) -> (StatusCode, Value) {
+async fn start(d: &Dash, csrf: bool, body: Value) -> (StatusCode, Value) {
     let mut b = Request::post("/ui-api/identities/manifest")
         .header("host", DASH)
+        .header("cookie", &d.cookie)
         .header("content-type", "application/json");
     if csrf {
-        b = b.header("x-ferryman-csrf", "1");
+        b = b.header("x-ferryman-csrf", &d.csrf);
     }
-    let res = app
+    let res = d
+        .app
         .clone()
         .oneshot(b.body(Body::from(body.to_string())).unwrap())
         .await
@@ -70,12 +91,12 @@ async fn start(app: &Router, csrf: bool, body: Value) -> (StatusCode, Value) {
     (s, serde_json::from_slice(&b).unwrap_or(Value::Null))
 }
 
-async fn callback(app: &Router, code: &str, state: &str) -> axum::response::Response {
+async fn callback(d: &Dash, code: &str, state: &str) -> axum::response::Response {
     let req = Request::get(format!("/app-manifest/callback?code={code}&state={state}"))
         .header("host", DASH)
         .body(Body::empty())
         .unwrap();
-    app.clone().oneshot(req).await.unwrap()
+    d.app.clone().oneshot(req).await.unwrap()
 }
 
 #[tokio::test]

@@ -1,28 +1,28 @@
 //! `/ui-api`: the dashboard's JSON API (DESIGN.md §9).
 //!
-//! Login (GitHub OAuth, DESIGN.md §4) lands in a later PR; until then the dashboard host
-//! relies on the reverse proxy's SSO. Every call must carry `X-Ferryman-Csrf: 1`: browsers
-//! can't send a custom header cross-site without a CORS preflight, which is never answered,
-//! so other sites can't drive this API through the admin's browser.
+//! Every route except `GET /session` needs a signed-in session (see `auth.rs`) and the
+//! session's CSRF token in `X-Ferryman-Csrf`. `GET /session` returns that token.
 
 use axum::{
     Json, Router,
     extract::{Path, Request, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{delete, get},
+    routing::{delete, get, post},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::SqlitePool;
+use subtle::ConstantTimeEq;
 
-use crate::{db, environments, keys, server::AppState};
+use crate::{auth, db, environments, keys, server::AppState};
 
 pub const CSRF_HEADER: &str = "x-ferryman-csrf";
 
 pub fn router(state: AppState) -> Router<AppState> {
-    Router::new()
+    let protected = Router::new()
+        .route("/logout", post(logout))
         .route("/environments", get(list_envs).post(create_env))
         .route(
             "/environments/{name}",
@@ -35,16 +35,49 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/identities/manifest",
             axum::routing::post(crate::manifest::start),
         )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_session,
+        ));
+    Router::new()
+        .route("/session", get(current_session))
+        .merge(protected)
         .fallback(|| async { ApiError::NotFound("no such endpoint") })
-        .route_layer(middleware::from_fn(require_csrf_header))
         .with_state(state)
 }
 
-async fn require_csrf_header(req: Request, next: Next) -> Response {
-    if req.headers().get(CSRF_HEADER).is_none() {
-        return ApiError::Forbidden("missing X-Ferryman-Csrf header").into_response();
+async fn require_session(State(st): State<AppState>, mut req: Request, next: Next) -> Response {
+    let session = match auth::session(&st, req.headers()).await {
+        Ok(Some(s)) => s,
+        Ok(None) => return ApiError::Unauthorized.into_response(),
+        Err(e) => return ApiError::Internal(e).into_response(),
+    };
+    let sent = req
+        .headers()
+        .get(CSRF_HEADER)
+        .map(|v| v.as_bytes())
+        .unwrap_or_default();
+    if !bool::from(sent.ct_eq(session.csrf_token.as_bytes())) {
+        return ApiError::Forbidden("missing or wrong X-Ferryman-Csrf header").into_response();
     }
+    req.extensions_mut().insert(session);
     next.run(req).await
+}
+
+/// Who is signed in, plus the CSRF token for later calls. `401` when nobody is.
+async fn current_session(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<auth::Session> {
+    auth::session(&st, &headers)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::Unauthorized)
+}
+
+async fn logout(State(st): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
+    auth::end_session(&st.db, &headers).await?;
+    Ok(([auth::clear_session_cookie()], StatusCode::NO_CONTENT).into_response())
 }
 
 // ---------------------------------------------------------------------------
@@ -52,6 +85,7 @@ async fn require_csrf_header(req: Request, next: Next) -> Response {
 
 #[derive(Debug)]
 pub enum ApiError {
+    Unauthorized,
     NotFound(&'static str),
     Forbidden(&'static str),
     Invalid(String),
@@ -68,6 +102,7 @@ impl From<anyhow::Error> for ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, message) = match self {
+            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "login required".to_string()),
             Self::NotFound(m) => (StatusCode::NOT_FOUND, m.to_string()),
             Self::Forbidden(m) => (StatusCode::FORBIDDEN, m.to_string()),
             Self::Invalid(m) => (StatusCode::UNPROCESSABLE_ENTITY, m),

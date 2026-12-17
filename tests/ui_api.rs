@@ -7,6 +7,7 @@ use axum::{
     http::{Method, Request, StatusCode},
 };
 use ferryman::{
+    auth,
     config::FileConfig,
     crypto::MasterKey,
     db, keys,
@@ -16,32 +17,58 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-async fn setup() -> (axum::Router, AppState) {
+struct T {
+    app: axum::Router,
+    cookie: String,
+    csrf: String,
+}
+
+async fn setup() -> (T, AppState) {
+    setup_with_admins(vec![42]).await
+}
+
+async fn setup_with_admins(admins: Vec<u64>) -> (T, AppState) {
     let cfg = FileConfig {
         agent_host: "gh.example.com".into(),
         dashboard_host: "ferryman.example.com".into(),
         master_key: Some(MasterKey::generate_base64()),
+        admin_github_ids: admins,
         ..Default::default()
     }
     .validate()
     .unwrap();
     let state = AppState::new(Arc::new(cfg), db::connect_memory().await.unwrap());
-    (app(state.clone()), state)
+    let cookie = auth::start_session(&state.db, 42, "dawid").await.unwrap();
+    let csrf: String = sqlx::query_scalar("SELECT csrf_token FROM sessions")
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+    let t = T {
+        app: app(state.clone()),
+        cookie: format!("{}={cookie}", auth::SESSION_COOKIE),
+        csrf,
+    };
+    (t, state)
 }
 
+/// `cookie` / `csrf`: send the session cookie / the right CSRF token.
 async fn req_full(
-    app: &axum::Router,
+    t: &T,
     method: Method,
     path: &str,
     body: Option<Value>,
-    csrf: bool,
+    cookie: bool,
+    csrf: Option<&str>,
 ) -> (StatusCode, Value) {
     let mut b = Request::builder()
         .method(method)
         .uri(format!("/ui-api{path}"))
         .header("host", "ferryman.example.com");
-    if csrf {
-        b = b.header("x-ferryman-csrf", "1");
+    if cookie {
+        b = b.header("cookie", &t.cookie);
+    }
+    if let Some(c) = csrf {
+        b = b.header("x-ferryman-csrf", c);
     }
     let body = match body {
         Some(v) => {
@@ -50,7 +77,7 @@ async fn req_full(
         }
         None => Body::empty(),
     };
-    let res = app.clone().oneshot(b.body(body).unwrap()).await.unwrap();
+    let res = t.app.clone().oneshot(b.body(body).unwrap()).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     (
@@ -59,32 +86,71 @@ async fn req_full(
     )
 }
 
-async fn req(
-    app: &axum::Router,
-    method: Method,
-    path: &str,
-    body: Option<Value>,
-) -> (StatusCode, Value) {
-    req_full(app, method, path, body, true).await
+async fn req(t: &T, method: Method, path: &str, body: Option<Value>) -> (StatusCode, Value) {
+    req_full(t, method, path, body, true, Some(&t.csrf)).await
 }
 
 #[tokio::test]
-async fn csrf_header_is_required() {
+async fn session_and_csrf_are_required() {
     let (app, _) = setup().await;
-    let (s, b) = req_full(&app, Method::GET, "/environments", None, false).await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert!(b["message"].as_str().unwrap().contains("X-Ferryman-Csrf"));
+    // No session.
     let (s, _) = req_full(
         &app,
-        Method::POST,
+        Method::GET,
         "/environments",
-        Some(json!({"name": "x"})),
+        None,
         false,
+        Some(&app.csrf),
     )
     .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    let (s, _) = req(&app, Method::GET, "/nope", None).await;
-    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _) = req_full(&app, Method::GET, "/session", None, false, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // Session but missing or wrong token.
+    for csrf in [None, Some("1")] {
+        let (s, b) = req_full(
+            &app,
+            Method::POST,
+            "/environments",
+            Some(json!({"name": "x"})),
+            true,
+            csrf,
+        )
+        .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert!(b["message"].as_str().unwrap().contains("X-Ferryman-Csrf"));
+    }
+    // The session endpoint hands out the token.
+    let (s, b) = req_full(&app, Method::GET, "/session", None, true, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["login"], "dawid");
+    assert_eq!(b["csrf_token"], app.csrf.as_str());
+    assert_eq!(
+        req(&app, Method::GET, "/environments", None).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        req(&app, Method::GET, "/nope", None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    // Logout ends it.
+    assert_eq!(
+        req(&app, Method::POST, "/logout", None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        req(&app, Method::GET, "/environments", None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn removed_admins_lose_access() {
+    let (app, _) = setup_with_admins(vec![7]).await;
+    assert_eq!(
+        req(&app, Method::GET, "/environments", None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 #[tokio::test]

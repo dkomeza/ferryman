@@ -17,6 +17,7 @@ use tower::ServiceExt;
 use tower_http::trace::TraceLayer;
 
 use crate::{
+    auth,
     config::{Config, normalize_host},
     dashboard, db,
     error::{Deny, unauthorized},
@@ -157,6 +158,8 @@ async fn not_found() -> impl IntoResponse {
 fn dashboard_router(state: AppState) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/auth/login", get(auth::login))
+        .route("/auth/callback", get(auth::callback))
         .nest("/ui-api", ui_api::router(state.clone()))
         .route("/app-manifest/callback", get(crate::manifest::callback))
         .fallback(get(dashboard::asset))
@@ -203,6 +206,9 @@ fn spawn_retention(db: SqlitePool, days: u32) {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(rows = n, "pruned request log"),
                 Err(e) => tracing::warn!(error = %e, "request log pruning failed"),
+            }
+            if let Err(e) = auth::prune_sessions(&db).await {
+                tracing::warn!(error = %e, "session pruning failed");
             }
         }
     });
