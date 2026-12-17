@@ -20,7 +20,7 @@ use crate::{
     config::{Config, normalize_host},
     dashboard, db,
     error::{Deny, unauthorized},
-    keys::{self, AuthError, Caller},
+    keys::{self, AuthError},
     rest,
     tokens::TokenBroker,
     ui_api,
@@ -98,7 +98,7 @@ fn agent_router(state: AppState) -> Router {
     let authed = Router::new()
         .route("/api/v3", any(rest::handle))
         .route("/api/v3/{*path}", any(rest::handle))
-        .route("/api/graphql", any(not_yet))
+        .route("/api/graphql", any(crate::graphql::handler::handle))
         .route("/{owner}/{repo}/{*rest}", any(crate::git::http::handle))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_key))
         .route_layer(middleware::from_fn_with_state(
@@ -142,21 +142,6 @@ async fn require_key(State(st): State<AppState>, mut req: Request, next: Next) -
     // For the request log, which runs outside this middleware.
     res.extensions_mut().insert(caller);
     res
-}
-
-async fn not_yet(
-    State(st): State<AppState>,
-    axum::Extension(caller): axum::Extension<Caller>,
-) -> Response {
-    not_implemented(&st, &caller)
-}
-
-fn not_implemented(st: &AppState, caller: &Caller) -> Response {
-    Deny::new("not_implemented", "proxying is not implemented yet")
-        .status(StatusCode::NOT_IMPLEMENTED)
-        .env(&caller.environment)
-        .docs(&st.cfg.dashboard_host)
-        .into_response()
 }
 
 async fn not_found() -> impl IntoResponse {
