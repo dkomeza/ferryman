@@ -102,6 +102,20 @@ pub async fn load_policy(pool: &SqlitePool, id: i64) -> Result<Option<Policy>> {
     }))
 }
 
+/// The environment's git push rules and push size limit.
+pub async fn git_settings(
+    pool: &SqlitePool,
+    id: i64,
+) -> Result<(crate::git::rules::GitRules, u64)> {
+    let (rules, max_push): (String, i64) =
+        sqlx::query_as("SELECT git_rules, max_push FROM environments WHERE id = ?")
+            .bind(id)
+            .fetch_one(pool)
+            .await?;
+    let rules = serde_json::from_str(&rules).context("environments.git_rules is not valid JSON")?;
+    Ok((rules, u64::try_from(max_push).unwrap_or(0)))
+}
+
 /// Parse a bare string column as a serde enum (e.g. `read-only`).
 fn from_str<T: serde::de::DeserializeOwned>(s: &str) -> Result<T> {
     serde_json::from_value(serde_json::Value::String(s.into()))
