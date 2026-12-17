@@ -50,6 +50,23 @@ export FERRYMAN_ADMIN_GITHUB_IDS=106035813         # numeric GitHub user IDs all
 
 Only IDs in `admin_github_ids` get a session (7 days, `HttpOnly`/`Secure`/`SameSite=Strict` cookie). Removing an ID from the list cuts off its sessions on the next request. Keep Pangolin SSO on the dashboard host as a second layer.
 
+## Releases and Docker
+
+Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds the dashboard, then static
+`x86_64` and `aarch64` musl binaries with the dashboard embedded (cross-compiled with
+`cargo zigbuild`). Those are attached to a GitHub release with `SHA256SUMS`, and a
+multi-arch `scratch` image (~16 MB) is pushed to `ghcr.io/dkomeza/ferryman`.
+
+The image runs as an unprivileged user, keeps its database in the `/data` volume and
+listens on port 8080. See [docker-compose.example.yml](docker-compose.example.yml) for a
+setup next to Pangolin:
+
+```sh
+docker run --rm ghcr.io/dkomeza/ferryman gen-master-key       # once; store it as a secret
+docker compose up -d
+docker compose exec ferryman /ferryman env create bldc-dev    # CLI works inside the container
+```
+
 ## Developing
 
 ```sh

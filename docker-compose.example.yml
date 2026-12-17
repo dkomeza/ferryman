@@ -1,0 +1,26 @@
+# Ferryman next to Pangolin (DESIGN.md §11). Point two Pangolin resources at this
+# container's port 8080:
+#   - dashboard host (e.g. ferryman.example.com): Pangolin SSO ON
+#   - agent host     (e.g. gh.example.com):       Pangolin auth OFF
+services:
+  ferryman:
+    image: ghcr.io/dkomeza/ferryman:latest
+    restart: unless-stopped
+    environment:
+      FERRYMAN_AGENT_HOST: gh.example.com
+      FERRYMAN_DASHBOARD_HOST: ferryman.example.com
+      FERRYMAN_ADMIN_GITHUB_IDS: "106035813"
+      # Address of the Pangolin/Newt container that forwards to Ferryman.
+      FERRYMAN_TRUSTED_PROXIES: "172.18.0.2"
+      # `docker run --rm ghcr.io/dkomeza/ferryman gen-master-key`; keep it out of git.
+      FERRYMAN_MASTER_KEY: ${FERRYMAN_MASTER_KEY:?set FERRYMAN_MASTER_KEY}
+    volumes:
+      - ferryman-data:/data
+    networks: [pangolin]
+
+volumes:
+  ferryman-data:
+
+networks:
+  pangolin:
+    external: true

@@ -1,6 +1,7 @@
 //! Ferryman: a GitHub & git gateway that lets AI agents act as a GitHub App bot.
 //! See DESIGN.md for the full design.
 
+pub mod audit;
 pub mod auth;
 pub mod config;
 pub mod crypto;
@@ -12,6 +13,7 @@ pub mod git;
 pub mod github;
 pub mod identities;
 pub mod keys;
+pub mod manifest;
 pub mod net;
 pub mod policy;
 pub mod policy_edit;
