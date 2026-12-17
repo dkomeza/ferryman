@@ -5,6 +5,7 @@ pub mod app;
 pub use app::{AppClient, Installation, InstallationToken, TokenRequest};
 
 pub const DEFAULT_API_URL: &str = "https://api.github.com";
+pub const DEFAULT_GIT_URL: &str = "https://github.com";
 
 /// Shared HTTP client for upstream calls. Redirects are never followed: the proxy hands
 /// them back to the agent (with `Location` rewritten), because following a 301/302 would

@@ -167,6 +167,15 @@ pub struct ExtraRule {
 }
 
 impl ExtraRule {
+    /// GraphQL rules match the mutation name, case-insensitively.
+    pub(crate) fn matches_graphql(&self, mutation: &str) -> bool {
+        self.kind == RuleKind::Graphql
+            && glob::matches(
+                &self.pattern.to_ascii_lowercase(),
+                &mutation.to_ascii_lowercase(),
+            )
+    }
+
     fn matches_rest(&self, method: &str, path: &str) -> bool {
         self.kind == RuleKind::Rest
             && self
