@@ -141,7 +141,7 @@ The dashboard shows a per-environment setup page with:
 ## 9. Dashboard
 
 - **Overview**: requests over time per environment, allowed vs denied, top denied endpoints/mutations, pushes per branch, p50/p95 latency, GitHub rate limit remaining per installation.
-- **Identities**: create via the App manifest flow (one click on GitHub; Ferryman receives app ID, private key and OAuth credentials through the callback), or manual `.pem` upload. Install link, installation list.
+- **Identities**: create via the App manifest flow (one click on GitHub; Ferryman receives app ID, private key and OAuth credentials through the callback), or manual `.pem` upload. Install link, installation list. Profile picture: GitHub has no API for an App's logo, so the dashboard offers a default (`web/static/bot-avatar.png`) or crops the admin's own photo to a square, saves it and opens the App's settings page for the upload.
 - **Environments**: create/edit policy with presets and toggles, repo picker from installations, keys (create, label, expire, revoke), freeze, setup snippet.
 - **Log**: searchable request log (time, environment, key prefix, method, path or mutation names, repo, status, rule, latency, pushed refs). No bodies, no tokens.
 - Retention: raw log 90 days; `daily_stats` rollups kept forever for long-range charts.

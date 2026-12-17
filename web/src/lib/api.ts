@@ -233,6 +233,8 @@ export const api = {
 			name,
 			private_key_pem
 		}),
+	identityGithubSettings: (id: number) =>
+		call<{ url: string }>('GET', `/identities/${id}/github-settings`),
 	syncIdentity: (id: number) =>
 		call<{ installations: number }>('POST', `/identities/${id}/sync`),
 	identityManifest: (name: string, org: string) =>

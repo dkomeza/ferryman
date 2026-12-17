@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { api, formatTime, type Identity } from '#lib/api.ts';
 	import AddIdentity from '#lib/components/AddIdentity.svelte';
+	import BotPicture from '#lib/components/BotPicture.svelte';
 	import ErrorBanner from '#lib/components/ErrorBanner.svelte';
 	import type { PageProps } from './$types';
 
@@ -36,7 +37,7 @@
 
 {#if created}
 	<p class="mt-4 rounded-md border border-teal-200 bg-teal-50 px-4 py-2 text-sm text-teal-900 dark:border-teal-900 dark:bg-teal-950 dark:text-teal-100">
-		Created {created.slug}[bot]. Install it on the accounts it should work in, then refresh its installations below.
+		Created {created.slug}[bot]. Install it on the accounts it should work in, then refresh its installations below. You can also give it a profile picture there.
 		<a class="font-medium underline" href="https://github.com/apps/{created.slug}/installations/new" target="_blank" rel="noreferrer">Install</a>
 	</p>
 {/if}
@@ -65,6 +66,7 @@
 			{/if}
 			<a class="ml-3 text-teal-700 hover:underline dark:text-teal-400" href="https://github.com/apps/{id.slug}/installations/new" target="_blank" rel="noreferrer">Install on another account</a>
 		</p>
+		<BotPicture identity={id} />
 		<div class="mt-4 flex items-center justify-between">
 			<h3 class="text-xs font-medium uppercase text-slate-500">Installations</h3>
 			<button onclick={() => sync(id)} disabled={syncing !== null} class="text-sm text-teal-700 hover:underline disabled:opacity-50 dark:text-teal-400">
