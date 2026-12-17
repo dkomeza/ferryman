@@ -26,6 +26,9 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+/// decision, rule, repo, pushed_refs
+type LogRow = (String, Option<String>, Option<String>, Option<String>);
+
 const PEM: &[u8] = include_bytes!("fixtures/test-app-key.pem");
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -381,6 +384,22 @@ async fn rules_are_enforced_end_to_end() {
     assert!(!ok);
     assert!(out.contains("git.force_push"), "{out}");
     assert_eq!(e.remote_ref("claude/a"), before);
+
+    // Both refusals are in the request log as denials, with the rule and pushed refs.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    let rows: Vec<LogRow> = sqlx::query_as(
+        "SELECT decision, rule, repo, pushed_refs FROM request_log
+         WHERE path LIKE '%git-receive-pack' ORDER BY id",
+    )
+    .fetch_all(&e.db)
+    .await
+    .unwrap();
+    let denied: Vec<_> = rows.iter().filter(|r| r.0 == "deny").collect();
+    assert_eq!(denied.len(), 2, "{rows:?}");
+    assert_eq!(denied[0].1.as_deref(), Some("git.default_branch"));
+    assert_eq!(denied[0].2.as_deref(), Some("dkomeza/ferryman"));
+    assert_eq!(denied[0].3.as_deref(), Some(r#"["refs/heads/main"]"#));
+    assert_eq!(denied[1].1.as_deref(), Some("git.force_push"));
 }
 
 #[tokio::test]

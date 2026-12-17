@@ -99,6 +99,7 @@ pub async fn handle(
         _ => return not_found(),
     };
 
+    let full = format!("{owner}/{repo}");
     let git = Git {
         st: &st,
         caller: &caller,
@@ -106,13 +107,20 @@ pub async fn handle(
         repo,
         service,
     };
+    let mut res = serve(&git, advertise, &headers, body).await;
+    crate::audit::annotate(&mut res, |m| m.repo = Some(full));
+    res
+}
+
+async fn serve(git: &Git<'_>, advertise: bool, headers: &HeaderMap, body: Body) -> Response {
+    let (st, caller, service) = (git.st, git.caller, git.service);
     let policy = match git.authorize().await {
         Ok(p) => p,
         Err(d) => return git.refuse(d, advertise),
     };
     let token = match rest::installation_token(
-        &st,
-        &caller,
+        st,
+        caller,
         &policy,
         &git.owner,
         git.permissions(&policy).await,
@@ -154,7 +162,7 @@ pub async fn handle(
                 max_push,
             };
             let scanner = |c: &Commands| PackCommits::new(HashKind::of(c));
-            push::receive_pack(p, up, scanner, &headers, body).await
+            push::receive_pack(p, up, scanner, headers, body).await
         }
     }
 }
@@ -223,19 +231,22 @@ impl Git<'_> {
         if !advertise {
             return d.into_response();
         }
+        let rule = d.rule;
         let mut body = pktline::encode(format!("# service={}\n", self.service.name()).as_bytes());
         body.extend_from_slice(pktline::FLUSH);
         body.extend(pktline::encode(
             format!("ERR Ferryman [{}]: {}\n", d.rule, d.message).as_bytes(),
         ));
-        (
+        let mut res = (
             [(
                 header::CONTENT_TYPE,
                 format!("application/x-{}-advertisement", self.service.name()),
             )],
             body,
         )
-            .into_response()
+            .into_response();
+        crate::audit::annotate(&mut res, |m| m.rule = Some(rule.to_string()));
+        res
     }
 }
 

@@ -113,6 +113,21 @@ async fn run(
         }
     }
 
+    // `GET /user` with an installation token is a 403 on GitHub. Answer with the bot's own
+    // user object instead, so `gh auth status` and friends show who the agent acts as.
+    if method == Method::GET && policy::endpoints::normalize(path).as_deref() == Some("/user") {
+        let slug: String = sqlx::query_scalar(
+            "SELECT i.slug FROM identities i JOIN environments e ON e.identity_id = i.id
+             WHERE e.id = ?",
+        )
+        .bind(caller.environment_id)
+        .fetch_one(&st.db)
+        .await
+        .map_err(|e| internal("loading identity", e.into()))?;
+        let bot = format!("/users/{slug}%5Bbot%5D");
+        return Ok(proxy::forward(&up, method, &bot, headers, body, &token).await);
+    }
+
     let path_and_query = uri
         .path_and_query()
         .map(|pq| pq.as_str())
