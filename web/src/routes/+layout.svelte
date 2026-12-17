@@ -15,7 +15,8 @@
 	const nav = [
 		{ href: '/', label: 'Overview' },
 		{ href: '/environments', label: 'Environments' },
-		{ href: '/identities', label: 'Identities' }
+		{ href: '/identities', label: 'Identities' },
+		{ href: '/log', label: 'Log' }
 	];
 
 	function active(href: string) {

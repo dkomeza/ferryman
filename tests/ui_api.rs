@@ -413,3 +413,67 @@ async fn policy_is_validated_and_saved() {
     let (_, e) = req(&app, Method::GET, "/environments/dev", None).await;
     assert_eq!(e["repos"], json!(["dkomeza/ferryman", "CycleIQ/*"]));
 }
+
+#[tokio::test]
+async fn request_log_filters_and_pages() {
+    let (app, st) = setup().await;
+    req(
+        &app,
+        Method::POST,
+        "/environments",
+        Some(json!({"name": "dev"})),
+    )
+    .await;
+    for (i, (kind, decision, path, rule)) in [
+        ("rest", "allow", "/repos/o/r/issues", None),
+        (
+            "rest",
+            "deny",
+            "/repos/o/r/pulls/1/merge",
+            Some("never.merge"),
+        ),
+        ("git", "allow", "/o/r.git/git-receive-pack", None),
+        (
+            "graphql",
+            "deny",
+            "/api/graphql",
+            Some("graphql.unknown_mutation"),
+        ),
+        ("rest", "allow", "/repos/o/r_100%/issues", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        sqlx::query(
+            "INSERT INTO request_log (ts, environment_id, key_prefix, kind, method, path, repo, status, decision, rule, latency_ms)
+             VALUES (?, 1, 'abcd1234', ?, 'POST', ?, 'o/r', 200, ?, ?, 5)",
+        )
+        .bind(1_700_000_000_000i64 + i as i64)
+        .bind(kind)
+        .bind(path)
+        .bind(decision)
+        .bind(rule)
+        .execute(&st.db)
+        .await
+        .unwrap();
+    }
+    let get = |q: &str| {
+        let q = q.to_string();
+        let app = &app;
+        async move { req(app, Method::GET, &format!("/log{q}"), None).await.1 }
+    };
+    let all = get("").await;
+    assert_eq!(all.as_array().unwrap().len(), 5);
+    assert_eq!(all[0]["path"], "/repos/o/r_100%/issues", "newest first");
+    assert_eq!(all[0]["environment"], "dev");
+    assert_eq!(get("?decision=deny").await.as_array().unwrap().len(), 2);
+    assert_eq!(get("?kind=git").await[0]["kind"], "git");
+    assert_eq!(get("?q=merge").await[0]["rule"], "never.merge");
+    // LIKE wildcards in the search are literal.
+    assert_eq!(get("?q=_100%25").await.as_array().unwrap().len(), 1);
+    assert_eq!(get("?environment=other").await, json!([]));
+    let page1 = get("?limit=2").await;
+    let before = page1[1]["id"].as_i64().unwrap();
+    let page2 = get(&format!("?limit=2&before={before}")).await;
+    assert_eq!(page2[0]["id"].as_i64().unwrap(), before - 1);
+}

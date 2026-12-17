@@ -107,6 +107,31 @@ export interface CreatedKey {
 	expires_at: number | null;
 }
 
+export interface LogRow {
+	id: number;
+	ts: number;
+	environment: string | null;
+	key_prefix: string | null;
+	kind: string;
+	method: string;
+	path: string;
+	operation: string | null;
+	repo: string | null;
+	status: number;
+	decision: 'allow' | 'deny' | 'error';
+	rule: string | null;
+	latency_ms: number;
+	pushed_refs: unknown;
+}
+
+export interface LogFilter {
+	environment?: string;
+	decision?: string;
+	kind?: string;
+	q?: string;
+	before?: number;
+}
+
 export interface Identity {
 	id: number;
 	app_id: number;
@@ -151,6 +176,11 @@ export const api = {
 	createKey: (name: string, label: string, expires_in_days: number | null) =>
 		call<CreatedKey>('POST', `${env(name)}/keys`, { label, expires_in_days }),
 	revokeKey: (name: string, id: number) => call<void>('DELETE', `${env(name)}/keys/${id}`),
+	log: (filter: LogFilter, f?: typeof fetch) => {
+		const params = new URLSearchParams();
+		for (const [k, v] of Object.entries(filter)) if (v) params.set(k, String(v));
+		return call<LogRow[]>('GET', `/log?${params}`, undefined, f);
+	},
 	identities: (f?: typeof fetch) => call<Identity[]>('GET', '/identities', undefined, f),
 	registerIdentity: (app_id: number, slug: string, name: string, private_key_pem: string) =>
 		call<{ id: number; installations: number }>('POST', '/identities', {
