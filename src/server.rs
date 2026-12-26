@@ -101,6 +101,8 @@ async fn healthz() -> &'static str {
 fn agent_router(state: AppState) -> Router {
     let authed = Router::new()
         .route("/api/v3", any(rest::handle))
+        // `{*path}` doesn't match an empty path, so the root needs its own route.
+        .route("/api/v3/", any(rest::handle))
         .route("/api/v3/{*path}", any(rest::handle))
         .route("/api/graphql", any(crate::graphql::handler::handle))
         .route("/{owner}/{repo}/{*rest}", any(crate::git::http::handle))
