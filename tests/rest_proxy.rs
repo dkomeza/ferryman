@@ -275,3 +275,15 @@ async fn get_user_returns_the_bot() {
     assert_eq!(seen[0].0, "GET");
     assert_eq!(seen[0].1, "/users/ferryman-dev%5Bbot%5D");
 }
+
+#[tokio::test]
+async fn api_root_is_forwarded_with_and_without_a_trailing_slash() {
+    let e = setup().await;
+    for path in ["/api/v3", "/api/v3/", "/api/v3/?x=1"] {
+        let (s, body) = send(&e, "GET", path, None).await;
+        assert_eq!(s, StatusCode::CREATED, "{path}: {body}");
+    }
+    let seen = e.seen.lock().unwrap();
+    let urls: Vec<&str> = seen.iter().map(|(_, url, _)| url.as_str()).collect();
+    assert_eq!(urls, ["/", "/", "/?x=1"]);
+}
